@@ -1,0 +1,52 @@
+# mrender.frame — the frame's entry (D-162; the plan's §5.6): a target and the
+# layers drawn into it in order — an interface's display list, a world's, an
+# overlay — composed here, captured here, and traced from a pixel back to the
+# layer and the object that drew it. Every producer of content (omui's hosts,
+# a game with no interface, a batch that exports pictures) hands its layers
+# to this one entry; none composes on its own.
+#
+# A package of its own rather than part of mrender.vector: the frame is what
+# every rendering feature's layers meet in (vector today, mesh and particles
+# later), and it carries the frame's agent surface — the vector renderer
+# takes neither the agent kernel nor JSON.
+[package]
+namespace   = "mrender"
+name        = "frame"
+version     = "0.1.0"
+description = "The frame's entry: layers composed into a target, captured, and traced from a pixel to what drew it"
+license     = "Apache-2.0"
+repo        = "https://github.com/meng-engine/mrender"
+platforms   = ["linux", "macos", "windows", "emscripten"]
+
+[package.metadata.openmui]
+maturity = "stable"  # release plan §2.1: stable, preview or experimental (lint maturity)
+separate = "library: a frame composed of layers, for every host"
+reexports = ["mrender.raster", "mrender.vector"]  # what its interface re-exports (lint module-closure)
+kind  = "module"
+agent = "subject"
+
+[targets.mrender-frame]
+kind = "lib"
+
+[build]
+sources  = ["src/*.cppm", "src/*.cpp"]
+cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
+
+[dependencies]
+mrender.vector = { path = "../vector" }
+mrender.raster = { path = "../raster" }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+mlibs.agent = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+mlibs.control = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+openlifa.openas = "0.2.1"
+
+[dev-dependencies]
+mcpplibs.mtest  = "0.11.6"
+mlibs.agent.cts = { git = "https://github.com/meng-engine/mlibs", rev = "c2c1cb45ef8c40e201b21603bba858907fcc660a" }
+# tests/frame_test.cpp: a 3D layer, the mesh pass's picture under a display list, a pixel traced to the triangle.
+mrender.mesh = { path = "../mesh" }
+mrender.scene = { path = "../scene" }
