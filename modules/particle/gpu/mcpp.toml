@@ -31,15 +31,15 @@ cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 cts = { sources = ["src/cts/*.cppm", "src/cts/*.cpp"] }
 
 [feature-deps.cts]
-mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
+mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
 
 [build-dependencies]
-mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750", host-module = true }
+mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d", host-module = true }
 
 [dependencies]
 mrender.particle = { path = ".." }
 # A batch's picture on the device: the one way pictures are put there (`picture_on`, `sampler_of`).
 mrender.mesh.gpu = { path = "../../mesh/gpu" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }

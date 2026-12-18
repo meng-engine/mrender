@@ -27,11 +27,11 @@ sources = ["src/*.cppm", "src/*.cpp"]
 
 [dependencies]
 mrender.vector = { path = "../vector" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
-mlibs.shader = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
-mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
-mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
-mlibs.xdef = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }  # a snapshot's format checked first (D-209)
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
+mlibs.shader = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
+mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
+mlibs.xdef = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }  # a snapshot's format checked first (D-209)
 
 # The declared data kind this package owns and reads (mlibs.xdef registry, D-209): an effect; its authors write it
 # with omui's define module (`import { defineEffect } from "omui/define"`).
@@ -42,6 +42,6 @@ modules = { "omui/define" = ["effect"] }
 [dev-dependencies]
 mcpplibs.mtest = "0.11.6"
 mrender.raster = { path = "../raster" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "6a7ea13e34882a6718c02ef640ceaac50bbb0750" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "0433e07942620d68d9b214a51577725ea76a798d" }
 mrender.rhi.sdl = { path = "../rhi/sdl" }
 mcpplibs.os     = "0.4.14"
