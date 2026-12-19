@@ -1,0 +1,47 @@
+# mrender.effect — a program's own pixel effects (D-60, D-68; architecture
+# §8: "a third party's shader uses the effect template only"): a
+# `<name>.effect.xdef.ts` (read as its JSON) names the effect, its parameters and its Slang
+# shader, written against the template mrender carries; the library
+# compiles it for the device (mlibs.shader), registers it with the renderer's
+# effects, and loads it again when it — or anything the shader imports —
+# changes, without the program changing a line of C++.
+[package]
+namespace   = "mrender"
+name        = "effect"
+version     = "0.1.0"
+description = "A program's own Slang pixel effects from *.effect.xdef.ts (as JSON): checked, compiled for the device, registered and reloaded while it runs"
+license     = "Apache-2.0"
+repo        = "https://github.com/meng-engine/mrender"
+
+[package.metadata.openmui]
+maturity = "stable"  # release plan §2.1: stable, preview or experimental (lint maturity)
+separate = "library: effects as declared data for the frame and the tools"
+kind = "module"
+agent = { part = "mrender.frame" }
+
+[targets.mrender-effect]
+kind = "lib"
+
+[build]
+sources = ["src/*.cppm", "src/*.cpp"]
+
+[dependencies]
+mrender.vector = { path = "../vector" }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "54c330639b509c410c7c89708954d8bab3998031" }
+mlibs.shader = { git = "https://github.com/meng-engine/mlibs", rev = "54c330639b509c410c7c89708954d8bab3998031" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "54c330639b509c410c7c89708954d8bab3998031" }
+mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "54c330639b509c410c7c89708954d8bab3998031" }
+mlibs.xdef = { git = "https://github.com/meng-engine/mlibs", rev = "54c330639b509c410c7c89708954d8bab3998031" }  # a snapshot's format checked first (D-209)
+
+# The declared data kind this package owns and reads (mlibs.xdef registry, D-209): an effect; its authors write it
+# with omui's define module (`import { defineEffect } from "omui/define"`).
+[package.metadata.openmui.xdef]
+kinds = { effect = 1 }
+modules = { "omui/define" = ["effect"] }
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.6"
+mrender.raster = { path = "../raster" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "54c330639b509c410c7c89708954d8bab3998031" }
+mrender.rhi.sdl = { path = "../rhi/sdl" }
+mcpplibs.os     = "0.4.14"
