@@ -1,2 +1,51 @@
 # mrender
-A CPU/GPU same-source, Web-first renderer whose pixels agents can review
+
+A general-purpose renderer whose CPU and GPU paths share one source, the Web among its targets, its pixels reviewable by agents.
+
+![A harbour at night: a lamp-lit quay, containers and a sphere, drawn by the CPU reference](modules/mesh/media/harbour.png)
+
+## Signature features
+
+| Feature | Label | Evidence |
+|---|---|---|
+| **One source, CPU and GPU**: a deterministic CPU reference, device backends held to it pixel by pixel; of Skia, resvg and it, the nearest to the picture (strokes 3.5× nearer than resvg) <!-- claim:mrender.exact-error --> | stable | [cts](modules/cts), [cpu_test](modules/vector/tests/vector/cpu_test.cpp) |
+| **Fast on the CPU**: fills, gradients and small draws 1.26–3.7× Skia and resvg; strokes level with Skia here, 0.92× on CI's 4 threads <!-- claim:mrender.throughput --> | stable | [raster_test](modules/raster/tests/raster_test.cpp) |
+| **The Web**: a submission crosses the Wasm boundary as one byte stream, one call | stable | [wire_test](modules/vector/tests/vector/wire_test.cpp) |
+| **Pixels an agent reviews**: every pixel traced to what drew it (`frame.at`), and readable as SVG | stable | [frame](modules/frame/README.md), [svg_test](modules/vector/tests/vector/svg_test.cpp) |
+
+## Start
+
+```toml
+[dependencies]
+mrender.vector = { git = "https://github.com/meng-engine/mrender", rev = "…" }  # the commit the train names
+```
+
+## Packages
+
+| Group | Packages |
+|---|---|
+| 2D | [display](modules/display), [raster](modules/raster), [vector](modules/vector), [text](modules/text), [effect](modules/effect) |
+| The frame | [graph](modules/graph), [frame](modules/frame) |
+| Terminal, 3D | [cells](modules/cells); [scene](modules/scene), [mesh](modules/mesh), [particle](modules/particle), [asset](modules/asset) (glTF 2.0) |
+| Devices | [rhi](modules/rhi) (SDL_GPU, WebGPU, WebGL2), [cts](modules/cts) (the render contract's suite) |
+| Programs, tools | [tool](tools/tool) (the command `mrender`), [tools](tools) (`mrender-devtools`) |
+
+One row a package: [docs/packages.md](docs/packages.md).
+
+## Agent surface
+
+Two subjects of the agent kernel: the frame (`frame.layers`, `frame.capture`, `frame.at`; [catalog](modules/frame/frame.ops.xdef.ts)) and the command `mrender` (`device.describe`, `effect.check`, `conformance.run`, `model.look`; [catalog](tools/tool/mrender.ops.xdef.ts), `mrender mcp`).
+
+## Status
+
+2D stable; 3D (scenes, meshes, glTF, particles) preview; device materials beyond metal-roughness experimental ([docs/status.md](docs/status.md)).
+
+### Known limitations
+
+- **Materials beyond metal-roughness on devices** (foundation): transmission, volume, sheen and the rest are experimental, not claimed.
+- **Direct3D 12** (foundation): implemented to the contract, unverified; Windows reaches the device through Vulkan.
+- **2D on a device in the browser** (foundation): implemented to the contract, unverified on a real GPU.
+
+## In the system
+
+Layer 1, on [mlibs](https://github.com/meng-engine/mlibs); used by [hanim](https://github.com/Sunrisepeak/hanim), [omui](https://github.com/meng-engine/omui), [meng](https://github.com/meng-engine/meng) and [gongfu](https://github.com/meng-engine/gongfu). Apache-2.0.
