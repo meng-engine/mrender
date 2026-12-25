@@ -11,6 +11,10 @@ name        = "effect"
 version     = "0.1.0"
 description = "A program's own Slang pixel effects from *.effect.xdef.ts (as JSON): checked, compiled for the device, registered and reloaded while it runs"
 license     = "Apache-2.0"
+# Not the Web: an effect is compiled while the program runs (mlibs.shader runs slangc), and its tests draw on
+# SDL's device (mrender.rhi.sdl), which on wasm32-emscripten reaches X11's wraps (measured 2026-12-21: compat.xorgproto
+# does not link). A page's effects are the ones its build compiled (mlibs.shader.rules).
+platforms   = ["linux", "macos", "windows"]
 repo        = "https://github.com/meng-engine/mrender"
 
 [package.metadata.openmui]
@@ -24,14 +28,19 @@ kind = "lib"
 
 [build]
 sources = ["src/*.cppm", "src/*.cpp"]
+# the accumulation's shares are the same bits everywhere (lint `determinism`).
+cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
+
+[build-dependencies]
+mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3", host-module = true }  # shaders/*.slang → :<name>_shaders
 
 [dependencies]
-mrender.vector = { path = "../vector" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "b04cc1eb376351ae71844d1c42dc1cdc530b721d" }
-mlibs.shader = { git = "https://github.com/meng-engine/mlibs", rev = "b04cc1eb376351ae71844d1c42dc1cdc530b721d" }
-mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "b04cc1eb376351ae71844d1c42dc1cdc530b721d" }
-mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "b04cc1eb376351ae71844d1c42dc1cdc530b721d" }
-mlibs.xdef = { git = "https://github.com/meng-engine/mlibs", rev = "b04cc1eb376351ae71844d1c42dc1cdc530b721d" }  # a snapshot's format checked first (D-209)
+mrender = { path = "../../." }  # the sub-frame accumulation's surfaces
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
+mlibs.shader = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
+mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3", features = ["reader"] }
+mlibs.xdef = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }  # a snapshot's format checked first (D-209)
 
 # The declared data kind this package owns and reads (mlibs.xdef registry, D-209): an effect; its authors write it
 # with omui's define module (`import { defineEffect } from "omui/define"`).
@@ -40,8 +49,7 @@ kinds = { effect = 1 }
 modules = { "omui/define" = ["effect"] }
 
 [dev-dependencies]
-mcpplibs.mtest = "0.11.6"
-mrender.raster = { path = "../raster" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "b04cc1eb376351ae71844d1c42dc1cdc530b721d" }
+mcpplibs.mtest = "0.11.7"
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
 mrender.rhi.sdl = { path = "../rhi/sdl" }
-mcpplibs.os     = "0.4.14"
+mcpplibs.os     = "0.4.23"

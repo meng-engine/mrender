@@ -79,6 +79,16 @@ struct Skinning {
     std::uint32_t rest = 0;      // in `Imported::meshes`
 };
 
+// An instance whose mesh has morph targets: what is drawn (`Instance::mesh`) is `rest` morphed by `weights` (the
+// node's, or its mesh's: glTF's pose when nothing moves it) — mrender.mesh's `morph(imported.meshes[rest], weights,
+// its mesh, room)`, each frame at an animation's weights (`Path::weights`). `rest` keeps the targets and is not
+// itself placed. A skinned one is morphed first and then bent (`Skinning::rest` is the morphed mesh).
+struct Morphing {
+    std::uint32_t      instance = 0;  // in `Imported::instances`
+    std::uint32_t      rest = 0;      // in `Imported::meshes`
+    std::vector<float> weights;       // one a target
+};
+
 struct Imported {
     std::vector<mlibs::geom::ClusteredMesh> meshes;     // one a primitive carried, in the document's order
     std::vector<mesh::Material>             materials;  // the document's, in its order; then the one a primitive with none is given
@@ -92,6 +102,7 @@ struct Imported {
     std::vector<Node>            nodes;  // every node of the document, by its number
     std::vector<Skin>            skins;
     std::vector<Skinning>        skinned;  // in instance order
+    std::vector<Morphing>        morphed;  // in instance order
     std::vector<Animation>       animations;
     std::vector<Note>            notes;
     // Triangles in all the meshes, and the instances' box in the world.
@@ -121,6 +132,37 @@ struct Options {
 [[nodiscard]] std::expected<Imported, std::string> gltf(std::span<const std::uint8_t> bytes, const Options& options = {});
 // The same from a file; what it names beside itself is read from its directory (unless `options.read` is given).
 [[nodiscard]] std::expected<Imported, std::string> gltf_file(const std::filesystem::path& file, Options options = {});
+// What `gltf_file` reads for a name a document in `directory` gives; a name that climbs out of it is refused.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> read_beside(const std::filesystem::path& directory, std::string_view name);
+
+// ── read once ──
+// What of `Options` changes what is made of a file: the rest says how it is reached. What is read this way has ids of base
+// 0: whoever places it adds its own base to those it takes.
+struct Shared {
+    bool                         optimise = true;
+    std::optional<std::uint32_t> scene;
+    mesh::Blocks                 blocks = mesh::Blocks::none;
+};
+// Files read as `gltf_file` reads them, kept while they stay as they were — their size and time, and those of the files
+// each names beside itself; one written within two seconds of being read is read again the next time. Every reader is
+// given the same `Imported`, which none changes. Asked by several threads at once, one reads and the others wait for it.
+// Kept up to `most` bytes: past that, what nobody holds goes, what was asked for longest ago first.
+class Readings {
+public:
+    explicit Readings(std::size_t most = std::size_t{512} << 20);
+    ~Readings();
+    Readings(const Readings&) = delete;
+    Readings& operator=(const Readings&) = delete;
+    [[nodiscard]] std::expected<std::shared_ptr<const Imported>, std::string> gltf(const std::filesystem::path& file, const Shared& how = {});
+    [[nodiscard]] std::uint64_t reads() const;  // how many times a file was read
+    [[nodiscard]] std::size_t   held() const;   // bytes it keeps
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+// The program's.
+[[nodiscard]] Readings& readings();
 
 // A KTX2 file's pictures as a device's blocks of `kind`, read as `coding` says (the same picture `gltf` reads as
 // pixels from it, `mesh::Texture::made`'s coding): every
@@ -128,6 +170,33 @@ struct Options {
 // channel (a device's picture that hides is its light times its cover, which blocks do not hold). Otherwise none
 // (`kind` none): the picture goes to a device as its light, as every other picture does.
 [[nodiscard]] mesh::Texture::Packed packed_ktx2(std::span<const std::uint8_t> bytes, mesh::Blocks kind, mesh::Coding coding = mesh::Coding::colour);
+
+// ── a smaller file made of others ──
+// A body and the clips of files with the same skeleton, joint names alike, as one .glb that holds its data: the body's
+// meshes, skins and materials (textures only when asked), the clips named (none named: all), and where each came from
+// written in the file (`asset.copyright`, `asset.extras.sources`: name, SHA-256, author, licence, clips).
+struct Taken {
+    std::filesystem::path    file;   // a .glb that holds its data
+    std::vector<std::string> clips;  // none: all it has
+    std::string              author, licence;
+};
+struct Packing {
+    Taken              body;
+    std::vector<Taken> more;
+    bool               textures = false;
+};
+struct Packed {
+    std::vector<std::uint8_t> glb;
+    struct Source {
+        std::string              file, sha256, author, licence;
+        std::vector<std::string> clips;
+    };
+    std::vector<Source>      sources;    // the body first
+    std::vector<std::string> unmatched;  // joints of the others' clips that the body has not (their channels left out)
+};
+// Refused, with what to give instead: a file that is not such a .glb, a clip none of them has, two nodes of the body of
+// one name that a clip moves.
+[[nodiscard]] std::expected<Packed, std::string> packed(const Packing& packing);
 
 // Where a caller keeps what was brought in: the numbers its first mesh and first material have there.
 struct Base {

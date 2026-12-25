@@ -5,6 +5,7 @@ module mrender.cells;
 import std;
 import mlibs.geom;
 import mlibs.unicode;
+import mlibs.utf8;
 
 namespace mrender::cells {
 
@@ -323,7 +324,7 @@ private:
             const int width = mlibs::unicode::columns(points);
             if (points.empty() || width == 0 || alpha * colour.a * opacity() < 0.5f) continue;
             std::string text;
-            for (const char32_t point : points) mlibs::unicode::append_utf8(text, point);
+            for (const char32_t point : points) mlibs::utf8::append(text, point);
             const int column = static_cast<int>(std::lround(at.x / g.column));
             const int row = static_cast<int>(std::lround((at.y - g.baseline) / g.row));
             put(column, row, std::move(text), colour, bits, width);
@@ -349,6 +350,15 @@ private:
     }
     void draw(const PushLayer& c) { opacities_.push_back(opacity() * c.opacity); }
     void draw(const PopLayer&) {
+        if (opacities_.size() > 1) opacities_.pop_back();
+    }
+    // A track matte: cells have no coverage to scale, so the matte draws nothing and the content is drawn whole.
+    void draw(const PushMatte&) { opacities_.push_back(0); }
+    void draw(const MatteContent&) {
+        if (opacities_.size() > 1) opacities_.pop_back();
+        opacities_.push_back(opacity());
+    }
+    void draw(const PopMatte&) {
         if (opacities_.size() > 1) opacities_.pop_back();
     }
     void draw(const BeginNode& c) { nodes_.push_back(c.node); }

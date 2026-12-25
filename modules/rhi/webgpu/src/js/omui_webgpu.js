@@ -22,7 +22,7 @@
 // suspend (-sASYNCIFY, or -sJSPI) waits for them; any other is told it
 // cannot (-1), and its submissions still run in order.
 addToLibrary({
-  $omuiGpu__deps: ['$addRunDependency', '$removeRunDependency', '$UTF8ToString'],
+  $omuiGpu__deps: ['$omuiWire', '$addRunDependency', '$removeRunDependency', '$UTF8ToString'],
   $omuiGpu__postset: 'omuiGpu.start();',
   $omuiGpu: {
     // rhi's enumerations, in their order (tests/js checks them against the C++).
@@ -41,20 +41,6 @@ addToLibrary({
     COMPARES: ['never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always'],
     ADDRESS: ['clamp-to-edge', 'repeat', 'mirror-repeat'],
     FILTERS: ['nearest', 'linear'],
-    // TextureUsage and BufferUsage bits.
-    TEX: { sampled: 1, color_target: 2, storage_read: 4, compute_read: 8, compute_write: 16, depth_target: 32 },
-    BUF: { vertex: 1, index: 2, indirect: 4, storage_read: 8, compute_read: 16, compute_write: 32 },
-    LOAD: { clear: 0, load: 1, dont_care: 2 },
-    STAGE: { vertex: 0, fragment: 1, compute: 2 },
-    // The wire's ops (openmui.rhi:wire).
-    OP: {
-      upload_buffer: 0, upload_texture: 1, copy_texture: 2, begin_render: 3, end_render: 4, set_pipeline: 5, set_viewport: 6,
-      set_scissor: 7, bind_vertex_buffer: 8, bind_index_buffer: 9, bind_texture: 10, bind_storage_texture: 11,
-      bind_storage_buffer: 12, draw: 13, draw_indexed: 14, begin_compute: 15, end_compute: 16, set_compute_pipeline: 17,
-      dispatch: 18, push_uniforms: 19,
-    },
-    NONE: 0xffffffff,
-    KIND: { buffer: 0, texture: 1, sampler: 2, graphics: 3, compute: 4 },
 
     adapter: null,
     device: null,
@@ -89,6 +75,13 @@ addToLibrary({
       }
       addRunDependency('omui-webgpu');
       var done = function () { removeRunDependency('omui-webgpu'); };
+      G.acquire().then(done, done);
+    },
+
+    // An adapter and a device asked of the page: told in G.device, or why there is none in G.why.
+    asking: null,
+    acquire: function () {
+      var G = omuiGpu;
       var options = (typeof Module !== 'undefined' && Module['omuiWebGpu']) || {};
       // The program's WGSL, where its page's packer carried the texts apart (Module.omuiApart): fetched as the program
       // loads when this device is the one to draw — the host's choice (omui.host.web) made from the same facts: the
@@ -97,7 +90,7 @@ addToLibrary({
       var apart = typeof Module !== 'undefined' && Module['omuiApart'];
       var asked = '';
       try { asked = new URLSearchParams(location.search).get('renderer') || ''; } catch (e) {}
-      Promise.resolve().then(function () {
+      return Promise.resolve().then(function () {
         return navigator.gpu.requestAdapter({ powerPreference: options.powerPreference });
       }).then(function (adapter) {
         if (!adapter) {
@@ -118,6 +111,7 @@ addToLibrary({
         });
         var limits = { maxTextureDimension2D: adapter.limits.maxTextureDimension2D };
         return adapter.requestDevice({ requiredFeatures: features, requiredLimits: limits }).then(function (device) {
+          G.forgetDevice();
           G.adapter = adapter;
           G.device = device;
           var described = G.described(adapter);
@@ -137,7 +131,16 @@ addToLibrary({
         });
       }).catch(function (e) {
         G.why = 'WebGPU: ' + (e && e.message || e);
-      }).then(done, done);
+      });
+    },
+
+    // What was made of the device before goes with it.
+    forgetDevice: function () {
+      var G = omuiGpu;
+      G.modules = new Map();
+      G.buffers = []; G.textures = []; G.samplers = []; G.pipelines = []; G.computes = []; G.errors = [];
+      G.staging = null; G.stagingSize = 0; G.uniforms = null; G.uniformsSize = 0; G.readback = null; G.readbackSize = 0;
+      G.canvas = null; G.lost = '';
     },
 
     // An adapter's name, and whether it is software (the host's `automatic` counts one as no GPU).
@@ -170,7 +173,7 @@ addToLibrary({
     },
 
     textureUsage: function (bits, samples) {
-      var G = omuiGpu, T = G.TEX, U = GPUTextureUsage;
+      var G = omuiGpu, T = omuiWire.TEX, U = GPUTextureUsage;
       if (samples > 1) return U.RENDER_ATTACHMENT;
       var u = U.COPY_SRC | U.COPY_DST;
       if (bits & (T.sampled | T.storage_read | T.compute_read)) u |= U.TEXTURE_BINDING;
@@ -180,7 +183,7 @@ addToLibrary({
     },
 
     bufferUsage: function (bits) {
-      var B = omuiGpu.BUF, U = GPUBufferUsage;
+      var B = omuiWire.BUF, U = GPUBufferUsage;
       var u = U.COPY_SRC | U.COPY_DST;
       if (bits & B.vertex) u |= U.VERTEX;
       if (bits & B.index) u |= U.INDEX;
@@ -257,7 +260,7 @@ addToLibrary({
         primitive: { topology: G.TOPOLOGIES[w[16]] },
         multisample: { count: w[21] },
       };
-      if (w[17] !== G.NONE) {
+      if (w[17] !== omuiWire.NONE) {
         var test = w[18] !== 0, write = w[19] !== 0;
         desc.depthStencil = { format: G.FORMATS[w[17]], depthWriteEnabled: test && write, depthCompare: test ? G.COMPARES[w[20]] : 'always' };
       }
@@ -352,7 +355,7 @@ addToLibrary({
 
     // One submission: rhi's wire words, already validated.
     run: function (w) {
-      var G = omuiGpu, O = G.OP, device = G.device, NONE = G.NONE;
+      var G = omuiGpu, O = omuiWire.OP, device = G.device, NONE = omuiWire.NONE;
       var f32 = new Float32Array(w.buffer, w.byteOffset, w.length);
       // What the list uploads and pushes, where it goes in the staged bytes.
       var staged = 0, pushed = 0, i, op, len;
@@ -451,14 +454,14 @@ addToLibrary({
             target = G.textures[w[k]];
             var color = {
               view: target.view,
-              loadOp: w[k + 1] === G.LOAD.load ? 'load' : 'clear',
+              loadOp: w[k + 1] === omuiWire.LOAD.load ? 'load' : 'clear',
               storeOp: w[k + 6] !== NONE ? 'discard' : 'store',
               clearValue: { r: f32[k + 2], g: f32[k + 3], b: f32[k + 4], a: f32[k + 5] },
             };
             if (w[k + 6] !== NONE) color.resolveTarget = G.textures[w[k + 6]].view;
             var desc = { colorAttachments: [color] };
             if (w[k + 7] !== NONE) {
-              var z = G.textures[w[k + 7]], zload = w[k + 8] === G.LOAD.load ? 'load' : 'clear', zstore = w[k + 11] ? 'store' : 'discard';
+              var z = G.textures[w[k + 7]], zload = w[k + 8] === omuiWire.LOAD.load ? 'load' : 'clear', zstore = w[k + 11] ? 'store' : 'discard';
               var ds = { view: z.view, depthLoadOp: zload, depthStoreOp: zstore, depthClearValue: f32[k + 9] };
               if (z.format === 'depth32float-stencil8') {
                 ds.stencilLoadOp = zload;
@@ -472,7 +475,7 @@ addToLibrary({
               for (var others = w[k + 12], m = k + 13; others > 0; --others, m += 6) {
                 desc.colorAttachments.push({
                   view: G.textures[w[m]].view,
-                  loadOp: w[m + 1] === G.LOAD.load ? 'load' : 'clear',
+                  loadOp: w[m + 1] === omuiWire.LOAD.load ? 'load' : 'clear',
                   storeOp: 'store',
                   clearValue: { r: f32[m + 2], g: f32[m + 3], b: f32[m + 4], a: f32[m + 5] },
                 });
@@ -512,15 +515,15 @@ addToLibrary({
             break;
           case O.bind_texture:
             bound[w[k]].samplers[w[k + 1]] = { view: G.textures[w[k + 2]].view, sampler: G.samplers[w[k + 3]], unfilterable: G.FORMATS[G.textures[w[k + 2]].formatIndex] === 'r32float' };
-            dirty[w[k] === G.STAGE.fragment ? 2 : 0] = true;
+            dirty[w[k] === omuiWire.STAGE.fragment ? 2 : 0] = true;
             break;
           case O.bind_storage_texture:
             bound[w[k]].storageTextures[w[k + 1]] = G.textures[w[k + 2]].view;
-            dirty[w[k] === G.STAGE.fragment ? 2 : 0] = true;
+            dirty[w[k] === omuiWire.STAGE.fragment ? 2 : 0] = true;
             break;
           case O.bind_storage_buffer:
             bound[w[k]].storageBuffers[w[k + 1]] = G.buffers[w[k + 2]].buffer;
-            dirty[w[k] === G.STAGE.fragment ? 2 : 0] = true;
+            dirty[w[k] === omuiWire.STAGE.fragment ? 2 : 0] = true;
             break;
           case O.draw:
             flush();
@@ -557,7 +560,7 @@ addToLibrary({
             uniformBytes.set(payload(k + 2), pushAt);
             uniforms[st][w[k + 1]] = { offset: pushAt, size: G.align(n, 256) };
             pushAt += G.align(n, 256);
-            dirty[st === G.STAGE.vertex ? 1 : st === G.STAGE.fragment ? 3 : 2] = true;
+            dirty[st === omuiWire.STAGE.vertex ? 1 : st === omuiWire.STAGE.fragment ? 3 : 2] = true;
             break;
           }
         }
@@ -616,6 +619,11 @@ addToLibrary({
   omui_webgpu_device__deps: ['$omuiGpu'],
   omui_webgpu_device: function (out) {
     var G = omuiGpu;
+    if (G.lost) {  // the next is asked for, and given when it is there
+      G.why = 'the device was lost (' + G.lost + '): another is being asked for';
+      if (!G.asking) G.asking = G.acquire().then(function () { G.asking = null; });
+      return 0;
+    }
     if (!G.device) return 0;
     HEAPU32[out >> 2] = G.info.software ? 1 : 0;
     HEAPU32[(out >> 2) + 1] = G.info.maxTexture;
@@ -695,7 +703,7 @@ addToLibrary({
 
   omui_webgpu_destroy__deps: ['$omuiGpu'],
   omui_webgpu_destroy: function (kind, id) {
-    var G = omuiGpu, K = G.KIND;
+    var G = omuiGpu, K = omuiWire.KIND;
     if (kind === K.buffer && G.buffers[id]) { G.buffers[id].buffer.destroy(); G.buffers[id] = null; }
     else if (kind === K.texture && G.textures[id]) { G.textures[id].texture.destroy(); G.textures[id] = null; }
     else if (kind === K.sampler) G.samplers[id] = null;
