@@ -27,9 +27,9 @@ cxxflags = ["-O2", "-ffp-contract=off", "-fno-fast-math"]
 
 [dependencies]
 mrender.mesh = { path = "../mesh" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "af0b684dbcb24061cc04e163ede149a7930e8cdf" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.7"
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "af0b684dbcb24061cc04e163ede149a7930e8cdf" }
-mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "af0b684dbcb24061cc04e163ede149a7930e8cdf" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
