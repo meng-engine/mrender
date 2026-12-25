@@ -34,10 +34,10 @@ cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 cts = { sources = ["src/cts/*.cppm", "src/cts/*.cpp"] }
 
 [feature-deps.cts]
-mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
+mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
 
 [build-dependencies]
-mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912", host-module = true }  # shaders/*.slang → :<name>_shaders
+mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a", host-module = true }  # shaders/*.slang → :<name>_shaders
 
 [dependencies]
 "mrender.mesh" = { path = "../mesh" }
@@ -46,10 +46,10 @@ mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "5f74
 "mrender.particle.gpu" = { path = "../particle/gpu" }
 mrender = { path = "../../." }
 "mrender.scene" = { path = "../scene" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
-mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }  # mlibs.trace: where a picture's time goes
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }  # mlibs.trace: where a picture's time goes
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.7"
