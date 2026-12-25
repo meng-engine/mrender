@@ -44,6 +44,7 @@ thread_local const std::filesystem::path* scratch = nullptr;
 thread_local std::uint32_t device_subpixel_bits = 8;
 mesh::Options as_device(mesh::Options options) {
     options.subpixel_bits = device_subpixel_bits;
+    options.looks_mirrored = device_subpixel_bits < 8;  // SwiftShader, the one that keeps fewer, takes a look's depth mirrored
     return options;
 }
 
@@ -198,6 +199,16 @@ Apart apart(std::span<const std::byte> first, std::span<const std::byte> second,
     }
     all.mean = all.compared ? sum / (static_cast<double>(all.compared) * 3) : 0;
     return all;
+}
+// Which pixels those are, said a line each (at most `most`): what a run elsewhere leaves to work from.
+void say_apart(const mesh::Targets& reference, std::span<const std::byte> device, int near, std::size_t most = 160) {
+    for (std::size_t pixel = 0; pixel < reference.ids.size() && most; ++pixel) {
+        const auto was = [&](std::size_t channel) { return static_cast<int>(reference.colour[pixel * 4 + channel]); };
+        const auto now = [&](std::size_t channel) { return std::to_integer<int>(device[pixel * 4 + channel]); };
+        if (std::max({std::abs(was(0) - now(0)), std::abs(was(1) - now(1)), std::abs(was(2) - now(2))}) <= near) continue;
+        std::println("    {} {}: {} {} {} for {} {} {}, draw {}", pixel % width, pixel / width, now(0), now(1), now(2), was(0), was(1), was(2), static_cast<std::int64_t>(static_cast<std::int32_t>(reference.ids[pixel].draw)));
+        --most;
+    }
 }
 // Where the pixels further than `near` from the reference are, by the reference's own picture about each (its
 // eight neighbours): beside another draw (or nothing), and at a step of its colour — an edge, of a thing or of a
@@ -1687,8 +1698,12 @@ Cases suite_of() {
         if (!(expect(pass.has_value()) << (pass ? "" : pass.error().message))) return;
         if (!(expect(pass->load(yard.meshes).has_value()))) return;
         for (std::uint32_t which = 0; which < yard.meshes.size(); ++which) expect(pass->cast(which, yard.grown[which], *yard.meshes[which]).has_value());
+        // The view ends beyond the floor, which so ends at its own rim: of four looks the device's own far plane makes the cut,
+        // as exactly as it does (a look of 29 pixels of the horizon's row otherwise on Apple's).
+        scene::View view = yard.view();
+        view.projection = math::perspective(1.0f, 16.0f / 9.0f, 0.5f, 400.0f);
         scene::Extracted seen;
-        scene::extract(yard.world, yard.view(), seen);
+        scene::extract(yard.world, view, seen);
         std::vector<std::byte> first;
         for (const std::uint32_t looks : {1u, 4u, 1u}) {
             if (looks > pass->samples()) continue;
@@ -1696,9 +1711,9 @@ Cases suite_of() {
             mesh::Targets reference;
             reference.resize(static_cast<int>(width), static_cast<int>(height));
             mesh::Pass on_cpu;
-            on_cpu.draw(yard.world, seen, yard.view(), {yard.meshes, yard.materials, yard.trees}, reference, as_device(options));
+            on_cpu.draw(yard.world, seen, view, {yard.meshes, yard.materials, yard.trees}, reference, as_device(options));
             rhi::CommandList list;
-            const auto pixels = finished(*device, *pass, list, yard.world, seen, yard.view(), yard.materials, options);
+            const auto pixels = finished(*device, *pass, list, yard.world, seen, view, yard.materials, options);
             if (!pixels) return;
             if (pass->last().untraced) {
                 std::println("the device's shaders walk no trees: not run");
@@ -1710,6 +1725,7 @@ Cases suite_of() {
                          100.0 * static_cast<double>(all.off) / static_cast<double>(all.compared), all.mean, all.worst, blocks.worst);
             keep(*pixels, std::format("turns-{}", looks));
             if (looks == 4) keep(std::as_bytes(std::span(reference.colour)), "turns-4-reference");
+            if (blocks.worst >= 3.0 || static_cast<double>(all.off) >= 0.0004 * static_cast<double>(all.compared)) say_apart(reference, *pixels, 6);
             expect(lt(blocks.worst, 3.0)) << looks << "looks, the block at" << blocks.left << blocks.top;
             // (A pixel an outline crosses, worked out beside its triangle, is in the box's shadow under the floor it stands
             // on: a row of them, 75 pixels on the RTX 4080 before the shading was held to the triangle.)

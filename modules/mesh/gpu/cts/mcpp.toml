@@ -29,18 +29,18 @@ cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 mrender.mesh = { path = "../.." }
 mrender.scene = { path = "../../../scene" }
 mrender.graph = { path = "../../../graph" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
-mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a" }
-mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "3c6c4ea5a2a91853e7a11f403dd7262cf0dbd96a", features = ["ktx2"] }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
+mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700", features = ["ktx2"] }
 # A picture packed for devices (KTX2) and Khronos' morph samples (asset's tests' files), read as the importer
 # reads them: the cases mesh.blocks and mesh.morphed.samples.
 mrender.asset = { path = "../../../asset" }
 
 [dev-dependencies]
 mcpplibs.mtest     = "0.11.7"
-mcpplibs.os        = "0.4.23"
+mcpplibs.os        = "0.4.24"
 # The page's backends: the suite on WebGPU and on WebGL2 (tests/, run in a browser by omui-devtools check browser).
 mrender.rhi.webgpu = { path = "../../../rhi/webgpu" }
 mrender.rhi.webgl = { path = "../../../rhi/webgl" }
