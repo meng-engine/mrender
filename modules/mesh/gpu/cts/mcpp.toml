@@ -29,11 +29,11 @@ cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 mrender.mesh = { path = "../.." }
 mrender.scene = { path = "../../../scene" }
 mrender.graph = { path = "../../../graph" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
-mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30" }
-mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "a15636c0bdc9d97be95da82190aff742fd7f4e30", features = ["ktx2"] }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
+mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "5f7492695a1bcd710564e242b8bd300941846912", features = ["ktx2"] }
 # A picture packed for devices (KTX2) and Khronos' morph samples (asset's tests' files), read as the importer
 # reads them: the cases mesh.blocks and mesh.morphed.samples.
 mrender.asset = { path = "../../../asset" }
