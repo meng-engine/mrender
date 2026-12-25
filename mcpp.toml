@@ -44,13 +44,13 @@ sources = ["src/raster/native/x86/*.cpp"]
 sources = ["src/raster/native/portable/*.cpp"]
 
 [build-dependencies]
-mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3", host-module = true }  # vector's shaders (build.mcpp)
+mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268", host-module = true }  # vector's shaders (build.mcpp)
 
 [dependencies]
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
-mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
-mlibs.memory = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }
+mlibs.memory = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }
 
 [features]
 default = ["vector"]
@@ -62,8 +62,8 @@ sprite = { implies = ["vector"], sources = ["src/vector/sprite/*.cppm", "src/vec
 
 [feature-deps.vector]
 mrender.graph = { path = "modules/graph" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
-mlibs.compose = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }  # the effects' slot
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }
+mlibs.compose = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }  # the effects' slot
 
 # The files of tests/<part>/ are one program, run a file at a time: one link of the closure for all of them. Files
 # directly in tests/ stay a program each: they count allocations with an operator new of their own.
@@ -73,7 +73,7 @@ features = ["sprite"]  # tests/vector/sprite_test.cpp
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.7"
-mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "520892493aeafb232c926fd48020f79c12c6b4a3" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "79b79ecb01088c548707099871c629c35142f268" }
 mcpplibs.os     = "0.4.23"
 
 [workspace]
