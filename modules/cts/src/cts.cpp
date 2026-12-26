@@ -342,6 +342,8 @@ render::Paint gradient(render::GradientKind kind, geom::Point a, geom::Point b, 
 }
 
 const std::array<render::GradientStop, 3> rainbow{{{0, geom::Color::hex(0xef4444)}, {0.5f, geom::Color::hex(0x22c55e)}, {1, geom::Color{0.2f, 0.3f, 0.9f, 0.6f}}}};
+// Three stops at 0: a padded gradient lays the first before its start, the ramp begins at the last (MR7).
+const std::array<render::GradientStop, 4> tied{{{0, geom::Color::hex(0x111827)}, {0, geom::Color::hex(0xdc2626)}, {0, geom::Color{0.5f, 0.5f, 0.5f, 0.8f}}, {1, geom::Color::hex(0xf8fafc)}}};
 
 // Liquid glass (D-64) over a busy backdrop — stripes, a gradient, a ring —
 // with a mark on the glass as its content; one shape, or a group's.
@@ -470,9 +472,32 @@ const std::vector<Case>& cases() {
         {"gradients",
          [](render::DisplayList& dl, Rig&) {
              dl.fill_rect({0, 0, 80, 60}, gradient(render::GradientKind::linear, {0, 0}, {80, 30}, 0, render::Spread::pad, rainbow));
-             dl.fill_rect({80, 0, 80, 60}, gradient(render::GradientKind::radial, {120, 30}, {}, 18, render::Spread::repeat, rainbow));
+             dl.fill_rect({80, 0, 80, 60}, gradient(render::GradientKind::radial, {120, 30}, {120, 30}, 18, render::Spread::repeat, rainbow));
              dl.fill_rect({0, 60, 80, 60}, gradient(render::GradientKind::linear, {20, 80}, {40, 100}, 0, render::Spread::reflect, rainbow));
              dl.fill_rect({80, 60, 80, 60}, gradient(render::GradientKind::conic, {120, 90}, {}, 0.5f, render::Spread::pad, rainbow));
+         },
+         {1, 0}},
+        // A radial gradient's focal point off its centre (MR7): inside, padded; near the edge, reflected; given outside,
+        // moved just inside; and scaled by a transform.
+        {"focal",
+         [](render::DisplayList& dl, Rig&) {
+             dl.fill_rect({0, 0, 80, 60}, gradient(render::GradientKind::radial, {40, 30}, {28, 22}, 26, render::Spread::pad, rainbow));
+             dl.fill_rect({80, 0, 80, 60}, gradient(render::GradientKind::radial, {120, 30}, {134, 30}, 16, render::Spread::reflect, rainbow));
+             dl.fill_rect({0, 60, 80, 60}, gradient(render::GradientKind::radial, {40, 90}, {90, 90}, 22, render::Spread::repeat, rainbow));
+             dl.push_transform(geom::Affine::translate(120, 90) * geom::Affine::scale(2.5f, 2.5f));
+             dl.fill_rect({-16, -12, 32, 24}, gradient(render::GradientKind::radial, {0, 0}, {-6, 4}, 12, render::Spread::pad, rainbow));
+             dl.pop_transform();
+         },
+         {1, 0}},
+        // Stops meeting at 0, padded: before the start the first, from it the ramp from the last; along a row, across
+        // the rectangle's diagonal, and scaled by a transform.
+        {"stops at 0",
+         [](render::DisplayList& dl, Rig&) {
+             dl.fill_rect({0, 0, 160, 40}, gradient(render::GradientKind::linear, {40, 0}, {140, 0}, 0, render::Spread::pad, tied));
+             dl.fill_rect({0, 40, 80, 80}, gradient(render::GradientKind::linear, {30, 60}, {70, 110}, 0, render::Spread::pad, tied));
+             dl.push_transform(geom::Affine::translate(120, 80) * geom::Affine::scale(2, 2));
+             dl.fill_rect({-20, -20, 40, 20}, gradient(render::GradientKind::linear, {6, -4}, {-10, -18}, 0, render::Spread::pad, tied));
+             dl.pop_transform();
          },
          {1, 0}},
         {"rounded",
@@ -611,6 +636,65 @@ const std::vector<Case>& cases() {
              }
          },
          {1, 0}},
+        {"track mattes",
+         [](render::DisplayList& dl, Rig&) {
+             // Each mode in a cell over a backdrop of opaque, translucent and empty parts: a matte of a soft
+             // gradient disc and a translucent bar, a content of a gradient and a dot; whole, under a fractional
+             // rectangle clip, under a rounded (mask) clip, and inside a translucent layer.
+             dl.fill_rect({0, 0, 160, 60}, gradient(render::GradientKind::linear, {0, 0}, {160, 0}, 0, render::Spread::pad, rainbow));
+             dl.fill_rect({0, 90, 160, 30}, geom::Color{0.95f, 0.85f, 0.2f, 0.5f});
+             static const std::array<render::GradientStop, 2> fade{{{0, geom::Color{1, 1, 1, 1}}, {1, geom::Color{0.2f, 0.6f, 1, 0}}}};
+             for (int mode = 0; mode < 4; ++mode) {
+                 const float x = static_cast<float>(mode) * 40;
+                 for (int row = 0; row < 2; ++row) {
+                     const float y = static_cast<float>(row) * 60;
+                     const int clip = (mode + row) % 3;
+                     if (clip == 1) dl.push_clip({x + 2.5f, y + 3.25f, 35.5f, 53.5f});
+                     if (clip == 2) dl.push_clip({x + 1, y + 2, 38, 56}, geom::CornerRadii::all(9));
+                     if (row == 1) dl.push_layer(0.7f);
+                     dl.push_matte(static_cast<render::MatteMode>(mode));
+                     render::Path disc;
+                     disc.add_circle({x + 20, y + 24}, 16);
+                     dl.fill_path(disc, render::FillRule::nonzero,
+                                  gradient(render::GradientKind::radial, {x + 20, y + 24}, {x + 20, y + 24}, 16, render::Spread::pad, fade));
+                     dl.fill_rect({x + 4.5f, y + 44.25f, 31, 10.5f}, geom::Color{0.9f, 0.3f, 0.6f, 0.6f});
+                     dl.matte_content();
+                     dl.fill_rect({x, y, 40, 60}, gradient(render::GradientKind::linear, {x, y}, {x + 40, y + 60}, 0, render::Spread::pad, rainbow));
+                     render::Path dot;
+                     dot.add_circle({x + 28, y + 40}, 7);
+                     dl.fill_path(dot, render::FillRule::nonzero, render::Paint::solid(geom::Color{0.1f, 0.1f, 0.2f, 0.9f}));
+                     dl.pop_matte();
+                     if (row == 1) dl.pop_layer();
+                     if (clip != 0) dl.pop_clip();
+                 }
+             }
+         },
+         {1, 0}},
+        {"matte arithmetic",
+         [](render::DisplayList& dl, Rig&) {
+             // Mattes and contents whose pixels both backends make alike (pixel-aligned solid rectangles, channels of 0
+             // or 1 under alphas of n/255): matte_coverage and the composite against the reference, every mode, the
+             // matte's alpha and colour stepped, and a matte nested in another's content.
+             auto exact = [](int bits, int alpha) {
+                 return geom::Color{static_cast<float>(bits & 1), static_cast<float>((bits >> 1) & 1), static_cast<float>((bits >> 2) & 1),
+                                    static_cast<float>(alpha) / 255.0f};
+             };
+             for (int band = 0; band < 6; ++band) dl.fill_rect({0, static_cast<float>(band * 20), 160, 20}, exact(band + 1, band * 51));
+             for (int mode = 0; mode < 4; ++mode) {
+                 const float x = static_cast<float>(mode) * 40;
+                 dl.push_matte(static_cast<render::MatteMode>(mode));
+                 for (int k = 0; k < 8; ++k) dl.fill_rect({x, static_cast<float>(k * 12), 32, 12}, exact(7 - k, 32 * k + 31));
+                 dl.matte_content();
+                 dl.fill_rect({x + 4, 0, 30, 120}, exact(mode + 2, 255 - mode * 40));
+                 dl.push_matte(static_cast<render::MatteMode>(3 - mode));
+                 dl.fill_rect({x + 20, 100, 20, 20}, exact(5, 200));
+                 dl.matte_content();
+                 dl.fill_rect({x + 16, 96, 24, 24}, exact(6, 255));
+                 dl.pop_matte();
+                 dl.pop_matte();
+             }
+         },
+         {1, 0}},
         {"effect dissolve", [](render::DisplayList& dl, Rig&) { effect_scene(dl, "dissolve", {{"progress", 0.45f}, {"seed", 7}, {"grain", 3}}); }, {1, 0}},
         {"effect wipe", [](render::DisplayList& dl, Rig&) { effect_scene(dl, "wipe", {{"progress", 0.4f}, {"angle", 30}, {"softness", 0.2f}}); }, {1, 0}},
         {"effect reveal", [](render::DisplayList& dl, Rig&) { effect_scene(dl, "reveal", {{"progress", 0.6f}, {"x", 0.3f}, {"y", 0.6f}}); }, {1, 0}},
@@ -687,6 +771,38 @@ const std::vector<Case>& cases() {
              dl.draw_mesh(img, at, uv, tri);
          },
          {2, 60}},
+        // Weighted bones (hanim.skeleton's linear blend skinning): a strip of 7 × 10 vertices hanging from its top, the
+        // lower bone turned about the elbow by 0, 0.6 and 1.2 radians, each vertex's place the mix of the two bones'
+        // by its weight — many small triangles that share edges, at three poses: no crack, the CPU's bytes.
+        {"weighted mesh, three poses",
+         [](render::DisplayList& dl, Rig& r) {
+             std::vector<raster::Rgba8> px(24 * 36);
+             for (int y = 0; y < 36; ++y)
+                 for (int x = 0; x < 24; ++x) px[static_cast<std::size_t>(y * 24 + x)] = {static_cast<std::uint8_t>(40 + x * 8), static_cast<std::uint8_t>(30 + y * 6), static_cast<std::uint8_t>(((x / 4 + y / 4) & 1) ? 220 : 120), 255};
+             const render::ImageRef img = r.images.add(24, 36, std::move(px));
+             for (int pose = 0; pose < 3; ++pose) {
+                 const float turn = 0.6f * static_cast<float>(pose);
+                 const geom::Point elbow{12, 16};
+                 std::vector<geom::Point> uv, at;
+                 std::vector<std::uint16_t> tri;
+                 for (int row = 0; row < 10; ++row)
+                     for (int column = 0; column < 7; ++column) {
+                         const geom::Point rest{static_cast<float>(column) * 4, static_cast<float>(row) * 4};
+                         const float weight = std::clamp((static_cast<float>(row) - 3) / 2, 0.0f, 1.0f);
+                         const float c = std::cos(turn), s = std::sin(turn);
+                         const geom::Point turned{elbow.x + (rest.x - elbow.x) * c - (rest.y - elbow.y) * s, elbow.y + (rest.x - elbow.x) * s + (rest.y - elbow.y) * c};
+                         uv.push_back(rest);
+                         at.push_back({6 + static_cast<float>(pose) * 52 + (rest.x * (1 - weight) + turned.x * weight) * 1.5f, 8 + (rest.y * (1 - weight) + turned.y * weight) * 1.5f});
+                     }
+                 for (int row = 0; row < 9; ++row)
+                     for (int column = 0; column < 6; ++column) {
+                         const auto v = [&](int rr, int cc) { return static_cast<std::uint16_t>(rr * 7 + cc); };
+                         tri.insert(tri.end(), {v(row, column), v(row, column + 1), v(row + 1, column + 1), v(row, column), v(row + 1, column + 1), v(row + 1, column)});
+                     }
+                 dl.draw_mesh(img, at, uv, tri);
+             }
+         },
+         {1, 0}},
         // Lit meshes (Material): the shading's float arithmetic is the CPU's, step
         // for step, but a GPU's division and square root need not round as
         // IEEE does, so a channel may land a level apart.
@@ -820,6 +936,35 @@ void add(Cases& suite) {
             check(together->instances + together->glyphs_framed <= apart->instances && together->uploaded < apart->uploaded,
                   std::format("scale {}: {} primitives and {} bytes with the run, {} and {} without", scale, together->instances, together->uploaded, apart->instances, apart->uploaded));
         }
+        device->destroy(*target);
+    });
+
+    // A renderer whose first frame is one line of text, its glyphs kept on the device: no primitive has been
+    // drawn yet, so there is no room for any — the frame draws the line, and the next its shapes.
+    add_case(suite, "render.vector.text-first", mlibs::cts::Level::tolerance, [](Bench& bench) {
+        rhi::Device* device = &bench.device;
+        auto gpu = render::GpuRenderer::create(*device);
+        check(gpu.has_value(), gpu ? "" : gpu.error().message);
+        if (!gpu) return;
+        auto target = device->create(rhi::TextureDesc{rhi::Format::rgba8_unorm, W, H,
+                                                      rhi::TextureUsage::color_target | rhi::TextureUsage::sampled, "test.text-first"});
+        check(target.has_value());
+        if (!target) return;
+        Rig rig{*device, std::move(*gpu), {}, *target, {}, {}, {}};
+        rig.glyph_masks = 0;
+        std::array<render::Glyph, 10> run{};
+        for (std::uint32_t index = 0; index < run.size(); ++index) run[index] = {index % 6, {static_cast<float>(index) * 13.7f, 0}, index, index, 0, 0};
+        render::DisplayList line;
+        line.draw_glyphs({1}, 16, {8.4f, 40.6f}, run, render::Paint::solid(geom::Color::hex(0x0f172a)));
+        const std::string first = rig.compare(line, "a line of text alone, first", {1, 0});
+        check(first.empty(), first);
+        check(rig.last.glyphs_framed == run.size() && rig.last.instances == 0,
+              std::format("{} glyphs of the run and {} primitives", rig.last.glyphs_framed, rig.last.instances));
+        render::DisplayList shapes;
+        shapes.fill_rect({4, 20, 150, 30}, render::Paint::solid(geom::Color::hex(0xe0e7ff)));
+        shapes.draw_glyphs({1}, 16, {8.4f, 40.6f}, run, render::Paint::solid(geom::Color::hex(0x0f172a)));
+        const std::string second = rig.compare(shapes, "the line over a shape, next", {1, 0});
+        check(second.empty(), second);
         device->destroy(*target);
     });
 

@@ -25,7 +25,7 @@ Run through the governor (90% of the machine at most): `mrender-devtools govern 
 |---|---|
 | The repositories below, beside it (after a clone, and when its manifests take new commits) | `mcpp run mrender-devtools -p tools/devtools -- lower` |
 | Lint (last line `lint: 0 problem(s)`) | `mcpp run mrender-devtools -p tools/devtools -- lint`; `lint --self-test` |
-| A package's tests | `mrender-devtools govern -- mcpp test -p mrender.vector` |
+| A package's tests | `mrender-devtools govern -- mcpp test -p mrender` |
 | Device tests as CI runs them | `mrender-devtools gpu -- mcpp test -p mrender.mesh.gpu.cts` (lavapipe; `--real` for this machine's GPU) |
 | Every member | `mrender-devtools govern -- mcpp test --workspace --profile ci` |
 | Exported surfaces, generated pages | `mrender-devtools api -p <member> --check`; `mrender-devtools docs --check` |
@@ -35,4 +35,4 @@ Run through the governor (90% of the machine at most): `mrender-devtools govern 
 
 - [STATUS.md](STATUS.md): this repository's open tasks and reds, at most 200 lines, a row a task (≤ 600 characters, with its evidence).
 - A commit is one checkpoint with its evidence in the body; its subject at most 100 characters. Work arrives on the `design` branch's pull request; it merges to `main` with a merge commit only when the repository is at release quality, lower repositories first.
-- Detail lives in [docs/](docs); the README stays within 100 lines.
+- Detail lives in [docs/](docs); each README stays within 50 lines.
