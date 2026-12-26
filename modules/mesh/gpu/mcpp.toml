@@ -27,12 +27,12 @@ sources  = ["src/*.cppm", "src/*.cpp"]
 cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 
 [build-dependencies]
-mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700", host-module = true }
+mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c", host-module = true }
 
 [dependencies]
 mrender.mesh = { path = ".." }
 mrender.scene = { path = "../../scene" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }
-mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "6bf546f2a20e7556631d6d781df2edf2f42ca700" }  # mlibs.message: its errors without a locale
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }  # mlibs.message: its errors without a locale
