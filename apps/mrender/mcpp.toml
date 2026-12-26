@@ -32,8 +32,8 @@ sources = ["src/*.cppm", "src/*.cpp", "src/catalog/*.cppm"]
 
 [dependencies]
 # The command is the subject `mrender` behind the tool kernel's entries (meng.agent:host, T0).
-meng.agent = { git = "https://github.com/meng-engine/magent", rev = "ee7363c3c1da6ff583f814a9baf65364cf7a61e8", features = ["host"] }
-mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
+meng.agent = { git = "https://github.com/meng-engine/magent", rev = "fc4beaa7320455708790226341f14af848b422e3", features = ["host"] }
+mlibs.json = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
 openlifa.openas = "0.2.8"
 mrender = { path = "../../." }
 "mrender.effect" = { path = "../../modules/effect" }
@@ -42,10 +42,10 @@ mrender = { path = "../../." }
 "mrender.mesh" = { path = "../../modules/mesh" }
 "mrender.scene" = { path = "../../modules/scene" }
 "mrender.rhi.sdl" = { path = "../../modules/rhi/sdl" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
-mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
-mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "40dc29a663c06b24a0fccced62d62155fff4944c" }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
 mcpplibs.os     = "0.4.24"
 nlohmann.json   = "3.12.0"
 
