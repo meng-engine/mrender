@@ -1,6 +1,6 @@
 # mrender.rhi.webgpu
 
-[mlibs.rhi](https://github.com/meng-engine/mlibs/blob/main/modules/gfx/rhi) on the page's WebGPU: the Web's main path (D-84 §6.3). Shaders are WGSL, which [mlibs.shader](https://github.com/meng-engine/mlibs/blob/main/modules/gfx/shader) writes from Slang for a `wasm32-emscripten` build.
+[mlibs.rhi](https://github.com/meng-engine/mlibs/blob/main/modules/gfx/rhi) on the page's WebGPU: the Web's main path. Shaders are WGSL, which [mlibs.shader](https://github.com/meng-engine/mlibs/blob/main/modules/gfx/shader) writes from Slang for a `wasm32-emscripten` build.
 
 ```cpp
 import mlibs.rhi;

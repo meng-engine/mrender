@@ -5,7 +5,7 @@
 // its parameters (typed, limited, animatable like any property) and how far
 // it reaches outside its layer — and a Slang fragment shader written against
 // the effect template mrender carries (`import openmui_effect;`, see
-// render's effects/lib/openmui_effect.slang). The library reads and checks
+// render's shaders/effects/lib/openmui_effect.slang). The library reads and checks
 // the file, compiles the shader for the device's shader format, checks that
 // it binds only what the template offers, and registers the effect with the
 // renderer's effects (mrender::effects()): from then on a layer — any node's
@@ -27,24 +27,14 @@
 export module mrender.effect.api;
 
 import std;
+import mlibs.json;
 import mlibs.rhi;
 import mrender.vector;
 
 export namespace mrender::effect {
 
-struct Diagnostic {
-    std::string file;
-    int         line = 0;
-    int         column = 0;
-    std::string message;
-    std::string hint;
-    std::string at;  // the JSON pointer of what it is about: "/effect/params/1/max"
-
-    // file:line:column: at: message (hint)
-    [[nodiscard]] std::string text() const;
-};
-
-using Diagnostics = std::vector<Diagnostic>;
+// What is wrong, where.
+using Diagnostics = std::vector<mlibs::json::Problem>;
 
 // What an effect file declares.
 struct Param {

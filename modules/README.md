@@ -1,12 +1,9 @@
 # modules
 
-mrender's library packages, a directory each; the directory is the package name's last segments (`mrender.mesh.gpu` is `mesh/gpu`). One row a package with its label: [docs/packages.md](../docs/packages.md).
+mrender's packages beside its root package `mrender` ([src/](../src): the display list, the CPU rasteriser and the vector renderer), a directory each; the directory is the package name's last segments (`mrender.mesh.gpu` is `mesh/gpu`). One row a package with its label: [docs/packages.md](../docs/packages.md).
 
 | Directory | Package |
 |---|---|
-| [display](display) | `mrender.display`: the display list as plain data |
-| [raster](raster) | `mrender.raster`: the deterministic CPU rasteriser |
-| [vector](vector) | `mrender.vector`: 2D, the display list's CPU reference and GPU renderer |
 | [text](text) | `mrender.text`: glyphs rasterised and cached, paragraphs painted |
 | [effect](effect) | `mrender.effect`: a program's own pixel effects |
 | [graph](graph) | `mrender.graph`: the render graph and the texture pool |
@@ -18,3 +15,5 @@ mrender's library packages, a directory each; the directory is the package name'
 | [asset](asset) | `mrender.asset`: glTF 2.0 brought in |
 | [rhi](rhi) | `mrender.rhi.sdl`, `.webgpu`, `.webgl`: the backends of `mlibs.rhi` |
 | [cts](cts) | `mrender.cts`: the render contract's conformance suite |
+| [film](film) | `mrender.film`: a picture made of light, exposed at a shutter's instants and developed |
+| [overlay](overlay) | `mrender.overlay`: what a viewport draws over a scene, and its device pass `overlay/gpu` |

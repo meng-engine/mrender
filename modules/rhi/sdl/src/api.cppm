@@ -55,6 +55,12 @@ struct VulkanDriverChoice {
     std::string variable, globs;
 };
 [[nodiscard]] VulkanDriverChoice vulkan_driver_choice(std::span<const std::uint32_t> pci_vendors);
+// The manifest of the machine's NVIDIA driver as xlings links it (its package `nvidia-gl-host-link`), for a program that runs
+// on xlings' own C library: that library's loader does not search the system's directories, so the manifest the system has
+// names a library it does not find, and the window would draw on the CPU. `loaded`: the files of the libraries the program has
+// loaded; `homes`: where xlings keeps its packages. None: it runs on the system's library, or nothing is linked.
+[[nodiscard]] std::optional<std::filesystem::path> linked_driver(std::span<const std::filesystem::path> loaded, std::span<const std::filesystem::path> homes);
+[[nodiscard]] std::optional<std::filesystem::path> linked_driver();
 // The PCI vendors of this machine's display devices (/sys/class/drm/card*/device/vendor; none elsewhere).
 [[nodiscard]] std::vector<std::uint32_t> display_vendors();
 
@@ -92,11 +98,42 @@ private:
 // waiting for the display or not: what Options::window does at creation, later.
 [[nodiscard]] Result<void> claim(Device& device, std::uint32_t window, bool vsync = true);
 
+// A device being ended (`end_async`): what was made on it destroyed and the device after it, on a thread of its own —
+// the driver's teardown holds a thread for tens to hundreds of ms (NVIDIA under X11: 43–225) — while the caller goes on.
+class Ending {
+public:
+    Ending() = default;
+    Ending(Ending&&) noexcept;
+    Ending& operator=(Ending&&) noexcept;
+    ~Ending();  // `finish`
+    [[nodiscard]] bool done() const;  // without waiting
+    // Waited for, and SDL's video given back, on the thread that asked for the end (as SDL asks): how many things were
+    // still made on the device when it came to go — it is then kept to the program's end.
+    std::size_t finish() noexcept;
+
+private:
+    friend Ending end_async(std::unique_ptr<Device> device, std::packaged_task<void()> before);
+    std::future<std::size_t> ended_;
+    std::size_t              left_ = 0;
+    bool                     video_held_ = false;
+};
+// A device this module made, ended on a thread of its own. Called on the thread of the window it claimed, which is let go
+// here and now (SDL claims a window on its thread, and lets it go there); `before` then runs on the ending thread — what
+// the caller made on the device, destroyed there (a task: move-only, as what it takes with it; libc++ has no
+// move_only_function) — and the device goes after it. A device made next waits for this one's
+// end (devices are made and ended one at a time). A device not made by this module is ended here and now.
+[[nodiscard]] Ending end_async(std::unique_ptr<Device> device, std::packaged_task<void()> before = {});
+
 // The options this machine's environment gives a device, over `base`: the Vulkan loader and SDL's video driver
 // named by OMUI_VULKAN_LIBRARY and OMUI_GPU_VIDEO_DRIVER when they are set (`omui-devtools gpu` sets them: CI's
 // software device, this machine's GPU without a display). Every program and test that opens a device as the
 // machine allows takes it from here.
 [[nodiscard]] Options environment_options(Options base = {});
+
+// What draws pictures no window shows (mlibs.rhi's `Drawers`). `auto`: this machine's device, unless it has none or one that draws on the CPU itself (the reference is the better one
+// there); `gpu`: a device, whatever it is, or why there is none; `cpu`: the reference, the same bytes on every machine.
+// Off the screen: no window, no pointer, no focus. `formats`: the program's shaders'.
+[[nodiscard]] std::expected<mlibs::rhi::Drawer, std::string> drawer(std::string_view asked, ShaderFormats formats);
 
 // Whether a missing device is a failure where this runs (OMUI_REQUIRE_GPU=1: CI's GPU rows) or only said.
 [[nodiscard]] bool device_required();

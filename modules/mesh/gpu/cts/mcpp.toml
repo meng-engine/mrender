@@ -29,17 +29,18 @@ cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 mrender.mesh = { path = "../.." }
 mrender.scene = { path = "../../../scene" }
 mrender.graph = { path = "../../../graph" }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea" }
-mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea" }
-mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea", features = ["ktx2"] }
-# A picture packed for devices (KTX2), read as the importer reads it: the case mesh.blocks.
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.cts = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.image = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e", features = ["ktx2"] }
+# A picture packed for devices (KTX2) and Khronos' morph samples (asset's tests' files), read as the importer
+# reads them: the cases mesh.blocks and mesh.morphed.samples.
 mrender.asset = { path = "../../../asset" }
 
 [dev-dependencies]
-mcpplibs.mtest     = "0.11.6"
-mcpplibs.os        = "0.4.14"
+mcpplibs.mtest     = "0.11.7"
+mcpplibs.os        = "0.4.24"
 # The page's backends: the suite on WebGPU and on WebGL2 (tests/, run in a browser by omui-devtools check browser).
 mrender.rhi.webgpu = { path = "../../../rhi/webgpu" }
 mrender.rhi.webgl = { path = "../../../rhi/webgl" }

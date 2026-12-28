@@ -43,14 +43,52 @@ UTest cases{"rhi.sdl", [] {
     "hardware_only: the loader told to load the drivers of the machine's GPUs, or every one but those that draw on the CPU"_test = [] {
         const auto choice = [](std::vector<std::uint32_t> vendors) { return sdl::vulkan_driver_choice(vendors); };
         const auto nvidia = choice({0x10de});
-        expect(nvidia.variable == "VK_LOADER_DRIVERS_SELECT" && nvidia.globs == "nvidia_icd*,nouveau_icd*") << nvidia.globs;
+        expect(nvidia.variable == "VK_LOADER_DRIVERS_SELECT" && nvidia.globs == "nvidia_icd*,10_nvidia*,nouveau_icd*") << nvidia.globs;
         const auto laptop = choice({0x8086, 0x10de, 0x8086});
-        expect(laptop.variable == "VK_LOADER_DRIVERS_SELECT" && laptop.globs == "intel_icd*,intel_hasvk_icd*,nvidia_icd*,nouveau_icd*") << laptop.globs;
+        expect(laptop.variable == "VK_LOADER_DRIVERS_SELECT" && laptop.globs == "intel_icd*,intel_hasvk_icd*,nvidia_icd*,10_nvidia*,nouveau_icd*") << laptop.globs;
         for (const auto& unknown : {choice({}), choice({0x10de, 0x15ad})}) {
             expect(unknown.variable == "VK_LOADER_DRIVERS_DISABLE" && unknown.globs.contains("lvp_icd*") && unknown.globs.contains("swiftshader"))
                 << "no GPU found, or one of a vendor not known here: every driver but the CPU's";
         }
         for (const std::uint32_t vendor : sdl::display_vendors()) expect(vendor != 0) << "this machine's display vendors read";
+    };
+
+    "a program on xlings' own C library: the machine's NVIDIA driver as xlings links it, the newest; none on the system's"_test = [] {
+        const auto kept = mlibs::testing::scratch_dir("rhi-sdl-linked");
+        const auto link = [&](std::string_view home, std::string_view version, int age) {
+            const auto manifest = kept / home / "xpkgs" / "xim-x-nvidia-gl-host-link" / version / "share" / "vulkan" / "icd.d" / "10_nvidia.json";
+            std::filesystem::create_directories(manifest.parent_path());
+            std::ofstream(manifest) << "{}";
+            std::filesystem::last_write_time(manifest, std::filesystem::file_time_type::clock::now() - std::chrono::hours(age));
+            return manifest;
+        };
+        const std::vector<std::filesystem::path> own{"/usr/lib/locale/C.utf8", kept / "registry" / "xpkgs" / "xim-x-glibc" / "2.44.3" / "lib64" / "libc.so.6"};
+        const std::vector<std::filesystem::path> system{"/lib/x86_64-linux-gnu/libc.so.6"};
+        const std::vector<std::filesystem::path> homes{kept / "home" / "xpkgs", kept / "nowhere"};
+        expect(!sdl::linked_driver(own, homes)) << "nothing is linked";
+        const auto older = link("home", "0.1.3", 48);
+        expect(sdl::linked_driver(own, homes) == older);
+        const auto newer = link("home", "0.1.4", 24);
+        expect(sdl::linked_driver(own, homes) == newer);
+        const auto beside = link("registry", "0.2.0", 1);
+        expect(sdl::linked_driver(own, homes) == beside) << "beside the C library it runs on";
+        expect(!sdl::linked_driver(system, homes)) << "the system's own loader finds the system's driver";
+    };
+
+    "what draws pictures no window shows: the reference when asked, a device or why there is none, another word refused"_test = [] {
+        const auto formats = mlibs::rhi::formats({mlibs::rhi::ShaderFormat::spirv, mlibs::rhi::ShaderFormat::msl, mlibs::rhi::ShaderFormat::dxil});
+        const auto reference = sdl::drawer("cpu", formats);
+        expect(reference.has_value() && !reference->device && reference->name == "cpu" && reference->why.empty());
+        const auto unknown = sdl::drawer("fast", formats);
+        expect(!unknown.has_value() && unknown.error().contains("`fast`"));
+        const auto best = sdl::drawer("auto", formats);
+        expect(best.has_value());
+        if (!best) return;
+        std::println("auto: {}{}", best->name, best->why.empty() ? "" : std::format(" ({})", best->why));
+        expect(best->device ? best->why.empty() && !best->device->caps().software : best->name == "cpu" && !best->why.empty());
+        const auto any = sdl::drawer("gpu", formats);
+        expect(any.has_value() ? any->device != nullptr : any.error().contains("cpu"));
+        expect(!best->device || any.has_value());
     };
 
     "a device: its backend, the shader formats it takes of those asked for"_test = [] {
@@ -101,6 +139,26 @@ UTest cases{"rhi.sdl", [] {
         { auto untaken = sdl::create_async(o); }  // waited for and let go, its video released
         auto again = sdl::create(o);
         expect(again.has_value()) << "SDL's video still right for the next device";
+    };
+
+    "devices made at once on several threads (a host's windows each begin one): every one is made, none refused by SDL's unlocked Vulkan loader count"_test = [] {
+        sdl::Options o;
+        o.formats = cts::shader_formats();
+        o = environment_options(std::move(o));
+        for (int round = 0; round < 4; ++round) {
+            std::vector<sdl::Making> making;
+            for (int i = 0; i < 3; ++i) making.push_back(sdl::create_async(o));
+            std::vector<std::unique_ptr<Device>> devices;
+            int refused = 0;
+            std::string why;
+            for (auto& one : making) {
+                auto made = one.get();
+                if (made) devices.push_back(std::move(*made));
+                else ++refused, why = made.error().message;
+            }
+            if (devices.empty() && !required()) return;  // no device here at all
+            expect(refused == 0) << std::format("round {}: {} of 3 refused: {}", round, refused, why);
+        }
     };
 
     "upload, clear, copy, read back: the bytes, exactly"_test = [] {

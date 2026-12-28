@@ -13,8 +13,7 @@ platforms   = ["linux", "macos", "windows", "emscripten"]
 
 [package.metadata.openmui]
 maturity = "preview"  # release plan §2.1: new with the terminal host (D-249), its API may still move
-separate = "closure: the terminal's reader of the display list, whose closure (lint `closure`) holds no rasteriser, vector renderer or shaper (terminal design §4)"
-reexports = ["mrender.display"]  # what its interface re-exports (lint module-closure)
+separate = "closure: the terminal's reader of the display list, whose closure (lint `closure`) holds no device renderer, render graph or shaper (terminal design §4)"
 kind = "backend"
 agent = { part = "mrender.frame" }  # a renderer of the frame; the terminal host serves its frames (`terminal.frame`)
 
@@ -26,9 +25,10 @@ sources  = ["src/*.cppm", "src/*.cpp"]
 cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 
 [dependencies]
-mrender.display = { path = "../display" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea" }
-mlibs.unicode = { git = "https://github.com/meng-engine/mlibs", rev = "47aec0375c380a79a8c3aba69bd2e8a10c7dabea" }
+mrender = { path = "../../.", default-features = false }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.unicode = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "be0aa312b283c04688712839196469b274e3573e" }  # mlibs.utf8
 
 [dev-dependencies]
-mcpplibs.mtest = "0.11.6"
+mcpplibs.mtest = "0.11.7"

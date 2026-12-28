@@ -17,6 +17,7 @@ export module mrender.mesh;
 
 import std;
 export import mrender.scene;
+export import :shapes;
 
 export namespace mrender::mesh {
 
@@ -271,6 +272,17 @@ void bend(const mlibs::geom::Mesh& rest, std::span<const Mat4> skin, mlibs::geom
 // what that reuses). A tree of its triangles (`Assets::trees`) is the caller's to build again.
 void bend(const mlibs::geom::ClusteredMesh& rest, std::span<const Mat4> skin, mlibs::geom::ClusteredMesh& out, std::vector<Vec3>& room);
 
+// A mesh morphed (glTF's morph targets): each position moved by the sum of its targets' moves times their weights
+// (`geom::Mesh::targets`, in their order; a weight past the targets, or a target past the weights, counts for
+// nothing), each normal and tangent likewise and then, where a target moved it, made of length 1 again (a tangent
+// keeps its handedness; where nothing moved it, it stays as it was, bit for bit).
+// glTF morphs before it skins: morph into one mesh, then `bend` that. `out` is made like `rest` the first time
+// and after that only its positions, normals and tangents are written: a frame's morphing allocates nothing. The
+// one morphing there is — the reference draws what it makes, a device is given what it makes.
+void morph(const mlibs::geom::Mesh& rest, std::span<const float> weights, mlibs::geom::Mesh& out);
+// The same, and its clusters' bounds and cones worked out again (as `bend`'s).
+void morph(const mlibs::geom::ClusteredMesh& rest, std::span<const float> weights, mlibs::geom::ClusteredMesh& out, std::vector<Vec3>& room);
+
 struct Assets {
     std::span<const mlibs::geom::ClusteredMesh* const> meshes;
     std::span<const Material> materials;
@@ -291,6 +303,11 @@ struct Fog {
     Vec3  colour{0.5f, 0.6f, 0.7f};
     float density = 0;  // 0: no fog — the pass does nothing for it
     float base = 0, falloff = 0;
+    // So far from the eye nothing is lost: the density counts from there on.
+    float clear = 0;
+    // What is lost turns into the background at that pixel rather than into `colour` (the picture of the surroundings,
+    // where that is behind), and the background itself is not fogged: things fade into what is behind them.
+    bool into_background = false;
 };
 // The share of a surface's light that reaches the eye through `fog`, along a ray from `eye` toward `toward` (of
 // length 1) for `length` (which may be infinite). Deterministic (`mlibs.math`'s exp): the same bits everywhere.
@@ -410,8 +427,56 @@ inline constexpr int share_table_side = 32;
 // mirrors 4% is all but as it was. In `reflected`, in `mirrored` under a picture, and along the tracer's rays.
 [[nodiscard]] Vec3 kept(const Material& material, float seen) noexcept;
 
+// Work shared among threads: `work(index)` once for each index below `count`, on `workers` threads at most (0: as many
+// as the machine runs at once), the caller one of them. The helpers are the process's, one a hardware thread less one,
+// started the first time they are wanted and kept: however many frames are drawn at once share them, and sharing
+// allocates nothing. Where many living threads share work here (a film's frames, a thread each), a caller takes its
+// part of the machine, the machine's threads over theirs — 1 where there are as many —, since more would only contend.
+// Each index is taken by the next thread free, so work that depends on its index alone comes to the same on any number
+// of threads. The Web build runs no threads: the caller does it all.
+void share_among(std::size_t count, unsigned workers, void (*work)(const void*, std::size_t), const void* with);
+// While one lives, what its thread shares here — and what the work shared from there shares in turn — runs on `most`
+// threads each time at most (1: the caller alone), however many are asked for: what a case holds work to, to see that it
+// comes to the same.
+class AtMost {
+public:
+    explicit AtMost(unsigned most) noexcept;
+    ~AtMost();
+    AtMost(const AtMost&) = delete;
+    AtMost& operator=(const AtMost&) = delete;
+
+private:
+    unsigned before_;
+};
+
+template <class Work>
+void in_parallel(std::size_t count, unsigned workers, const Work& work) {
+    share_among(count, workers, [](const void* with, std::size_t index) { (*static_cast<const Work*>(with))(index); }, std::addressof(work));
+}
+
+// How what gets past is asked by rays, on every path (the reference; a device's `gpu::Pass::cast`, which hands these
+// to its shader). A ball of light (`scene::Light::radius`) is asked at places of the square that maps onto the disc it
+// shows a place, turned by the pixel's draw: one seen small — its radius under a `small`th of how far it is — at one,
+// all or none as a point is; a larger one first at four near its rim, on the sides `near` and `far` across the square,
+// turned over `span` of a side, and where they disagree at the sixteen places.
+struct BallRays {
+    float small = 32;
+    float near = 0.025f, far = 0.975f, span = 0.95f;
+    // The first sixteen points of Sobol's sequence, in sixteenths: one in each sixteenth of either way.
+    std::array<std::array<std::uint8_t, 2>, 16> places{{{0, 0}, {8, 8}, {4, 12}, {12, 4}, {2, 10}, {10, 2}, {6, 6}, {14, 14}, {1, 15}, {9, 7}, {5, 3}, {13, 11}, {3, 5}, {11, 13}, {7, 9}, {15, 1}}};
+};
+inline constexpr BallRays ball_rays{};
+inline constexpr float ray_lift = 2e-3f;  // how far off its surface, along its normal, a ray starts
+// Which stream of a pixel's numbers its reflections are drawn from (with `Options::occlusion_seed`).
+inline constexpr std::uint64_t reflection_stream = 0x6d6972726f72u;
+
 struct Options {
     Vec3 background{0.02f, 0.02f, 0.03f};
+    // The background's light at the picture's edges, `background` being the middle's (none: one colour): at a pixel
+    // `across` and `down` of the picture (−1 … 1), far = min(1, (across² + down²) / 1.5), and the light is
+    // background + (edges − background) · far · (2 − far). What a surface sees of the sky it is not (a reflection,
+    // the light from everywhere) is `background`'s.
+    std::optional<Vec3> edges;
     // Light from everywhere: the one implementation there is of the indirect light (a constant), behind which
     // baked light and probes come.
     Vec3 ambient{0.06f, 0.06f, 0.07f};
@@ -422,10 +487,19 @@ struct Options {
     // pixel). A different one each frame, and the frames gathered over time (`Temporal`), is anti-aliasing. The
     // velocity does not include it.
     Vec2 jitter{0, 0};
+    // How many looks are taken at each pixel: 1, its middle, or 4, where a device's multisampling takes them
+    // (`looks_of_four`). What covers each place and how deep is asked at each; a triangle's light is worked out once a
+    // pixel, at its middle, as a device does. The colour, the light and how clear it is are their mean, so an edge is as
+    // much as it covers; the depth, the normal, the velocity and who drew the pixel stay the middle's. A frame is a
+    // function of what is drawn, with nothing kept from the frame before.
+    std::uint32_t samples = 1;
     // How finely a corner's place on the screen is kept: 1/2^bits of a pixel (1–8), as a device's
     // `subPixelPrecisionBits` says it rasterizes (rhi::Caps::subpixel_bits). 8: most devices; 4: Vulkan's least,
     // SwiftShader in Chrome (red 107). Which pixels a silhouette covers depends on it.
     std::uint32_t subpixel_bits = 8;
+    // Of four looks: each one's depth is the triangle's at its place mirrored left to right. SwiftShader takes it so (its
+    // offset across has the other sign), and which look is a box's and which its floor's, where the two meet, depends on it.
+    bool looks_mirrored = false;
     Fog  fog;
     // How much of the light from everywhere reaches a surface: with `occlusion_rays` above 0 (and the assets'
     // trees) that many rays leave each sample about its normal, and `ambient` is given only the share of them
@@ -435,8 +509,37 @@ struct Options {
     std::uint32_t occlusion_rays = 0;
     float         occlusion_reach = 4;
     std::uint64_t occlusion_seed = 1;
+    // What the points of a lamp's ball (`scene::Light::radius`) are drawn from, with the pixel and where in it the
+    // sample is taken (`jitter`): one moment's, the same for the frames gathered into one — a shutter's instants —,
+    // which so share the ball out among them.
+    std::uint64_t lamp_seed = 1;
+    // This picture is the `instant`-th of `instants` added together — a shutter's —, which between them ask what one
+    // picture would, so that many instants cost no more rays than they need. Of a lamp's ball seen large each asks its
+    // share of the sixteen places, ceil(16 / instants) from `instant` times that on, turned by the pixel's draw without
+    // its jitter (which differs between instants), and no places of the rim first; and its reflections' rays are the
+    // ones of the pixel's stream that follow those of the instants before it. `instants` 1: a picture of its own.
+    std::uint32_t instant = 0, instants = 1;
+    // What a smooth surface shows of the others: that many rays leave each sample the ways the eye's look is thrown back
+    // (spread as the surface is rough), and each brings the light of what it meets there — what that gives off and what
+    // the lights send it, taken as matt: a thing seen in a mirror mirrors nothing itself. Through the assets' trees, as
+    // shadows are; `reflection_rough`: a surface rougher than this shows nothing. A pixel's own rays, as `occlusion_seed`'s.
+    std::uint32_t reflection_rays = 0;
+    float         reflection_rough = 0.5f;
     Environment environment;
+    // Threads the frame's rows are shared among (0: as many as the machine runs at once). Every pixel and every count is
+    // the same whatever this is.
+    std::uint32_t workers = 0;
 };
+
+// Whether a place turns a mesh into its mirror image (an odd number of its sizes below 0): its triangles then go round the
+// other way as seen.
+[[nodiscard]] inline bool mirrors(const Mat4& world) noexcept {
+    return mlibs::math::dot(mlibs::math::cross(mlibs::math::direction(world, {1, 0, 0}), mlibs::math::direction(world, {0, 1, 0})), mlibs::math::direction(world, {0, 0, 1})) < 0;
+}
+
+// The four places a pixel is looked at, off its middle (x right, y down): the ones devices agree on, a square turned so
+// that no two are on one row or column.
+inline constexpr std::array<Vec2, 4> looks_of_four{Vec2{-0.125f, -0.375f}, Vec2{0.375f, -0.125f}, Vec2{-0.375f, 0.125f}, Vec2{0.125f, 0.375f}};
 
 inline constexpr std::uint32_t none = 0xffffffffu;
 // Who drew a pixel: the draw (its place in Targets::draws), and in its mesh the cluster and the triangle.
@@ -476,6 +579,7 @@ struct Stats {
     std::uint64_t written = 0, hidden = 0;                  // pixels that passed the depth, and that did not
     std::uint64_t cut = 0;                                  // samples a cut-out left out (`Material::cutout`): before the depth, so not in either
     std::uint64_t through = 0;                              // samples of surfaces seen through, laid over what is behind them (not in `written`)
+    std::uint64_t reflection_rays = 0, reflected = 0;       // rays a smooth surface sent, and those that met something
     std::uint64_t rays = 0, shadowed = 0;                   // rays sent toward a light, and those that met something
     std::uint64_t occlusion_rays = 0, occluded = 0;         // rays sent for the light from everywhere, and those that met something
     std::uint64_t textured = 0;                             // samples whose colour was looked up in a texture
@@ -491,6 +595,7 @@ struct Caster {
     const mlibs::geom::Bvh*  tree = nullptr;
     const Material*          material = nullptr;  // where it cuts the surface out, with its picture: what a ray passes through
     const Texture*           picture = nullptr;
+    Mat4                     world;  // and back to the world
 };
 // What a ray meets first of a mesh (through its tree, as mlibs.geom's `meet`), the surface being `material`'s:
 // where the material cuts it out (`Material::cutout`, by `opacity` and `picture`'s cover at the place met) the ray
@@ -498,10 +603,23 @@ struct Caster {
 [[nodiscard]] std::optional<mlibs::geom::RayHit> meet(const mlibs::geom::Ray& ray, const mlibs::geom::Mesh& mesh, const mlibs::geom::Bvh& tree, const Material* material, const Texture* picture,
                                                       float farthest = std::numeric_limits<float>::max());
 
+// What a pixel's four places have, while a frame is drawn that looks at them (`Options::samples`): how deep each is, and
+// their light. Most pixels are one surface's whole, and have one light, the frame's own (`Targets::light`); only where
+// surfaces meet have the four one each (`apart`), by the pixel's number there and one more in `met`.
+struct Looks {
+    struct Apart {
+        std::array<Vec3, 4>  light;
+        std::array<float, 4> clear;  // how much of the background shows through it
+    };
+    std::vector<std::array<float, 4>> depth;
+    std::vector<std::uint32_t>        met;    // where the pixel's places differ: its place in its band's `apart`, and one
+    std::vector<std::vector<Apart>>   apart;  // a band of rows' each
+};
 // A sample of a surface seen through, as a frame keeps it until the pixel's are laid over one another.
 struct Laid {
-    Through what;   // `share`: how much it hides, until then
-    Vec3    light;
+    Through       what;   // `share`: how much it hides, until then
+    Vec3          light;
+    std::uint32_t order = 0;  // among its band's: of two otherwise alike, the one drawn first
 };
 class Pass {
 public:
@@ -514,6 +632,7 @@ public:
 
 private:
     Stats             last_;
+    Looks             looks_;          // a frame's, where a pixel is looked at in four places
     std::vector<Id>   before_ids_;     // the last frame's instances, in id order
     std::vector<Mat4> before_world_;
     Mat4              before_clip_;    // its world to clip
@@ -523,6 +642,10 @@ private:
     Texture             behind_;       // a frame's light of what is whole, at every size, where something lets light through
     std::vector<float>  there_;        // how much is drawn at each pixel, for it
     bool              remembered_ = false;
+    // What the bands of rows are worked in, kept between frames so that a frame allocates nothing; a copy of the pass
+    // takes its own the first time it draws.
+    struct Rows;
+    std::shared_ptr<Rows> rows_;
 };
 
 // Where frame `number`'s samples are taken, for `Options::jitter`: a sequence that fills a pixel evenly (Halton's,
@@ -586,7 +709,13 @@ struct Bloom {
     float threshold = 1;     // of a pixel's brightest part: what is above this spreads
     float radius = 0;        // pixels, about a third of how far it reaches; below 1: none
     float strength = 0.5f;   // how much of what spread is added
+    // As light in a lens falls — near it, about it and far from it: three spreads, `lens_spreads` of `radius` and of
+    // `strength`. Else the one, of `radius`.
+    bool wide = false;
+    std::uint32_t workers = 0;  // threads the rows are shared among (`in_parallel`): the same light whatever it is
 };
+// The spreads of a `Bloom::wide`: how much of its radius each reaches, and how much of its strength it has.
+inline constexpr std::array<Vec2, 3> lens_spreads{Vec2{0.35f, 0.5f}, Vec2{1.0f, 0.32f}, Vec2{2.8f, 0.18f}};
 // How light becomes what a display can show. `exposure` scales it first. With neither curve what is above the
 // display's white is cut off there, each part by itself — a bright lamp goes flat and its colour with it.
 // `filmic`: the light is bent toward white as it grows (the fitted curve games use, Narkowicz's of ACES: +, ×
@@ -594,10 +723,23 @@ struct Bloom {
 // too. `neutral` (taken where both are said): Khronos' PBR Neutral (2024), what a viewer of products shows by —
 // light up to 0.76 is as it is but for a small lift off black, so a colour is the material's own; above, the
 // brightest part is drawn toward 1 without reaching it and the colour toward white by how much was taken.
+// What a colourist does to a frame's light before it is shown: how far apart light and dark are (about a middle grey of
+// 0.18), how much of the colour is kept, and a colour each for the dark and for the light, by how light a place is — a
+// colour leans, it does not lighten.
+struct Grade {
+    float contrast = 1, saturation = 1;
+    Vec3  shadows{1, 1, 1}, lights{1, 1, 1};
+    // (Written out: GCC 16.1 crashes on a defaulted comparison here once an importer uses it.)
+    friend constexpr bool operator==(const Grade& one, const Grade& other) noexcept { return one.contrast == other.contrast && one.saturation == other.saturation && one.shadows == other.shadows && one.lights == other.lights; }
+};
+
 struct Tone {
     float exposure = 1;
     bool  filmic = false;
     bool  neutral = false;
+    // `Glow::show` alone: the step from one of the display's 256 levels to the next broken up by a pattern that stays where
+    // it is (interleaved gradient noise), so light that falls off slowly in the dark shows no bands. At most one level.
+    bool  dithered = false;
     [[nodiscard]] constexpr Vec3 of(Vec3 light) const noexcept {
         const Vec3 scaled = light * exposure;
         if (neutral) {
@@ -620,20 +762,35 @@ struct Tone {
         return {bent(scaled.x), bent(scaled.y), bent(scaled.z)};
     }
 };
-// The frame as shown: the light, what of it spread, the tone, the display's curve. The spread is three box passes each
-// way (close to a bell), in a fixed order: the same bits everywhere. What would spread from beyond the frame's
-// edge is not there, and what spreads past it is lost. Keeps its working space between frames.
+// What a picture of light becomes when it is developed, in this order at each pixel: what of it spread added to it; a
+// lens's vignette, 1 − vignette · far² · (3 − 2 far) of far = (across² + down²) / 2, `across` and `down` of the
+// picture from −1 to 1; the grade; a film's grain; the exposure and the tone's curve; its dither; the display's curve.
+struct Develop {
+    Bloom bloom;
+    float vignette = 0;
+    Grade grade;
+    // A film's grain, one pattern a frame (`frame` seeds it), most in the middle greys, none in black: how far a middle
+    // grey goes, as a share of it (0.05: seen when looked for). A grain is wider than a pixel.
+    float         grain = 0;
+    std::uint64_t frame = 0;
+    Tone          tone;
+};
+// The frame as shown: its light developed. The spread is three box passes each way (close to a bell), in a fixed order:
+// the same bits everywhere. What would spread from beyond the frame's edge is not there, and what spreads past it is
+// lost. Keeps its working space between frames.
 class Glow {
 public:
     struct Told {
         std::uint32_t bright = 0;  // pixels with something to spread
     };
-    // `colour` becomes rgba8, sRGB, `width` × `height`. With no radius it is the light through the curve.
-    Told show(std::span<const Vec3> light, int width, int height, const Bloom& bloom, std::vector<std::uint8_t>& colour, const Tone& tone = {});
-    [[nodiscard]] std::span<const Vec3> spread() const noexcept { return spread_; }  // the last frame's, before `strength`
+    // `colour` becomes rgba8, sRGB, `width` × `height`. With nothing asked it is the light through the display's curve.
+    Told show(std::span<const Vec3> light, int width, int height, const Develop& how, std::vector<std::uint8_t>& colour);
 
 private:
-    std::vector<Vec3> spread_, other_;
+    // What of the light spreads by one box of `radius` (at least 1), into `spread_`.
+    std::uint32_t gather(std::span<const Vec3> light, int width, int height, const Bloom& bloom, int radius);
+    std::vector<Vec3> spread_, other_, lens_;  // one spread and its working room; the three of a lens, summed
+    std::vector<float> grain_;                  // a frame's grains
 };
 
 // Light followed along rays: the reference of what the pass's constant "light from everywhere" stands in for
@@ -675,3 +832,19 @@ struct Shown {
 void shown(const Targets& targets, std::vector<Shown>& out);
 
 }  // namespace mrender::mesh
+
+// The module's own (the pass and the tracer share it).
+namespace mrender::mesh {
+// A point of a lamp's ball (`at`, `radius`) as `place` sees it: toward a point of the disc the ball shows — each part
+// as likely as it is large as `draw` (each 0 … 1) goes over its square —, where that way comes to the ball.
+[[nodiscard]] mlibs::math::Vec3 on_ball(mlibs::math::Vec3 at, float radius, mlibs::math::Vec3 place, mlibs::math::Vec2 draw) noexcept;
+// The radiance a lamp's ball is mirrored with (`scene::Light::radiance`), `apart` away, `edge` a spot's share that
+// way, `arriving` what of its light falls there: what it is said to show, or — a physical light's intensity being
+// its ball's — what arrives put back over the ball's size. None: it is mirrored as a point.
+[[nodiscard]] std::optional<mlibs::math::Vec3> ball_shine(mlibs::math::Vec3 radiance, bool physical, float radius, float apart, float edge, mlibs::math::Vec3 arriving) noexcept;
+// What a surface mirrors of a ball of light whose middle is `to` from the place, for each unit of the ball's
+// radiance: its highlight (`reflected` without its matt share) over the part of the sky the ball takes, by fixed
+// ways — a frame is the same bytes each time. No more than the surface mirrors at that look.
+[[nodiscard]] mlibs::math::Vec3 of_ball(const Material& material, mlibs::math::Vec3 normal, mlibs::math::Vec3 drawn_out, mlibs::math::Vec3 toward_eye, mlibs::math::Vec3 to, float radius) noexcept;
+}  // namespace mrender::mesh
+

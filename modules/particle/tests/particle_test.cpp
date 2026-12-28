@@ -126,6 +126,121 @@ UTest cases{"mrender.particle", [] {
         expect(!particle::pick(batches, room.view, 2, 2, width, height).has_value()) << "a corner of the frame: nothing";
     };
 
+    "a grain's light is the same wherever it falls on the pixel grid, small or large: it does not twinkle as it moves"_test = [] {
+        const Room room(false);
+        const float a_pixel = 2 * 3 * std::tan(0.5f) / height;  // the world a pixel is, 3 ahead
+        // Widths in pixels: under one, about one, and more, up to where the shape is looked at.
+        for (const float across : {0.3f, 0.75f, 1.5f, 2.4f}) {
+            float least = std::numeric_limits<float>::max(), most = 0, all = 0;
+            for (int step = 0; step < 10; ++step) {
+                const float aside = static_cast<float>(step) / 10 * a_pixel;
+                const std::array<particle::Particle, 1> grain{{{.at = {aside, aside * 0.7f, -3}, .size = across * a_pixel, .colour = {1, 1, 1, 1}}}};
+                mesh::Targets frame = room.frame();
+                particle::draw(std::array<particle::Batch, 1>{{{.particles = grain, .blend = particle::Blend::add}}}, room.view, frame);
+                float sum = 0;
+                for (const math::Vec3& light : frame.light) sum += light.x;
+                least = std::min(least, sum), most = std::max(most, sum), all += sum;
+            }
+            // The round spot's light: 0.575 of its disc.
+            const float whole = 0.575f * 3.14159265f * across * across / 4, mean = all / 10;
+            std::println("a grain {} pixels across: its light {:.4f} … {:.4f} over ten places in a pixel, {:.4f} all told", across, least, most, whole);
+            expect(lt((most - least) / mean, 0.02f)) << across << ": " << least << " … " << most;
+            expect(lt(std::abs(mean - whole) / whole, 0.03f)) << across << ": " << mean << " of " << whole;
+        }
+    };
+
+    "from 3 pixels across a grain is its shape as the pixels' middles see it, nothing laid"_test = [] {
+        const Room room(false);
+        const float a_pixel = 2 * 3 * std::tan(0.5f) / height;
+        for (const float across : {3.0f, 4.5f}) {
+            const float aside = 0.3f * a_pixel;
+            const std::array<particle::Particle, 1> grain{{{.at = {aside, aside, -3}, .size = across * a_pixel, .colour = {1, 1, 1, 1}}}};
+            mesh::Targets frame = room.frame();
+            particle::draw(std::array<particle::Batch, 1>{{{.particles = grain, .blend = particle::Blend::add}}}, room.view, frame);
+            float apart = 0;
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x) {
+                    // The round spot at the pixel's middle: whole to half its radius, smoothly down to nothing at its edge.
+                    const float radius = std::hypot(static_cast<float>(x) + 0.5f - (width / 2.0f + 0.3f), static_cast<float>(y) + 0.5f - (height / 2.0f - 0.3f)) / (across / 2);
+                    const float edge = std::clamp((radius - 0.5f) * 2, 0.0f, 1.0f);
+                    const float spot = radius >= 1 ? 0 : 1 - edge * edge * (3 - 2 * edge);
+                    apart = std::max(apart, std::abs(frame.light[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)].x - spot));
+                }
+            expect(lt(apart, 1e-3f)) << across << ": " << apart;
+        }
+    };
+
+    "a particle that goes is on the curve through the three moments it is known at, and one that sets out in the middle does not first go back"_test = [] {
+        const auto on_a_circle = [](float angle) { return particle::Particle{.at = {std::cos(angle), std::sin(angle), -3}, .size = 0.1f + 0.02f * angle, .colour = {1 + angle, 1, 1, 1}, .id = 5}; };
+        const particle::Particle first = on_a_circle(0.2f), middle = on_a_circle(0.25f), last = on_a_circle(0.3f);
+        float apart = 0;
+        for (int step = 0; step <= 40; ++step) {
+            const float at = static_cast<float>(step) / 40;
+            const particle::Particle found = particle::at_of(first, middle, last, at), meant = on_a_circle(0.2f + 0.1f * at);
+            apart = std::max(apart, math::length(found.at - meant.at));
+            expect(lt(std::abs(found.size - meant.size), 1e-6f) && lt(std::abs(found.colour.x - meant.colour.x), 1e-5f) && eq(found.id, 5u));
+        }
+        std::println("a tenth of a radian of a circle a unit wide, known at three moments: {:.6f} units off at the most", apart);
+        expect(lt(apart, 3e-5f));
+        expect(particle::at_of(first, middle, last, 0).at == first.at && particle::at_of(first, middle, last, 0.5f).at == middle.at && particle::at_of(first, middle, last, 1).at == last.at);
+        const particle::Particle stood{.at = {0, 0, -3}}, gone{.at = {0.4f, 0, -3}};
+        for (int step = 0; step <= 40; ++step) {
+            const float at = static_cast<float>(step) / 40, x = particle::at_of(stood, stood, gone, at).at.x;
+            expect(ge(x, -1e-6f) && lt(std::abs(x - std::max(0.0f, at * 2 - 1) * 0.4f), 1e-6f)) << at << ": " << x;
+        }
+        // Put elsewhere at once in either half, it is at the one and then at the other, never between; what goes as far in both
+        // halves goes.
+        const particle::Particle twice{.at = {0.8f, 0, -3}};
+        for (int step = 0; step <= 40; ++step) {
+            const float at = static_cast<float>(step) / 40;
+            expect(eq(particle::at_of(stood, gone, gone, at, 0.3f).at.x, at < 0.25f ? 0.0f : 0.4f) && eq(particle::at_of(stood, stood, gone, at, 0.3f).at.x, at < 0.75f ? 0.0f : 0.4f)) << at;
+            expect(lt(std::abs(particle::at_of(stood, gone, twice, at, 0.3f).at.x - 0.8f * at), 1e-6f)) << at;
+        }
+    };
+
+    "in a shutter's instant a particle is laid along its way: a line as bright all along, as much light as it has standing, whoever goes — it or the eye"_test = [] {
+        const Room room(false);
+        const float a_pixel = 2 * 3 * std::tan(0.5f) / height;  // the world a pixel is, 3 ahead
+        const float way = 16 * a_pixel;
+        const particle::Particle grain{.at = {0, 0, -3}, .size = 0.75f * a_pixel, .colour = {1, 1, 1, 1}};
+        const auto aside = [&](float by) { particle::Particle out = grain; out.at.x += by; return out; };
+        const auto drawn = [&](const particle::Batch& batch, const std::optional<particle::Moment>& moment, const scene::View& view, particle::Drawn* told = nullptr) {
+            mesh::Targets frame = room.frame();
+            const particle::Drawn done = particle::draw(std::array<particle::Batch, 1>{{batch}}, view, frame, moment);
+            if (told) *told = done;
+            return frame.light;
+        };
+        const auto light = [](const std::vector<math::Vec3>& of) { return std::accumulate(of.begin(), of.end(), 0.0, [](double sum, const math::Vec3& one) { return sum + one.x; }); };
+        const std::array<particle::Particle, 1> first{aside(-way)}, middle{grain}, last{aside(way)}, there{aside(way * 0.5f)};
+        const particle::Batch goes{.particles = middle, .first = first, .last = last};
+        // From the middle of the stretch to its end: from 0 to 16 pixels right, laid about where it is at the end.
+        particle::Drawn told;
+        const std::vector<math::Vec3> line = drawn(goes, particle::Moment{.at = 1, .before = 0.5f}, room.view, &told), still = drawn({.particles = middle}, {}, room.view);
+        expect(eq(told.particles, 1u) && eq(told.outside, 0u)) << "one particle, however many it is laid as";
+        std::println("a grain that goes 16 pixels: its light {:.4f}, standing {:.4f}", light(line), light(still));
+        expect(lt(std::abs(light(line) - light(still)) / light(still), 0.02));
+        std::vector<double> columns(width);
+        for (std::size_t pixel = 0; pixel < line.size(); ++pixel) columns[pixel % width] += line[pixel].x;
+        const int begin = width / 2 + 8, end = width / 2 + 24;
+        for (int x = 0; x < width; ++x) {
+            if (x < begin - 1 || x > end) expect(eq(columns[static_cast<std::size_t>(x)], 0.0)) << x << ": nothing past its way";
+            if (x > begin && x < end - 1) expect(lt(std::abs(columns[static_cast<std::size_t>(x)] - light(still) / 16), light(still) / 16 * 0.05)) << x << ": as bright all along";
+        }
+        // It stands, and the eye goes the other way: the same line.
+        scene::View before = room.view;
+        before.view = math::translation({-way, 0, 0}) * room.view.view;
+        const std::vector<math::Vec3> of_the_eye = drawn({.particles = last}, particle::Moment{.seen_before = before}, room.view);
+        float apart = 0;
+        for (std::size_t pixel = 0; pixel < line.size(); ++pixel) apart = std::max(apart, std::abs(line[pixel].x - of_the_eye[pixel].x));
+        expect(lt(apart, 1e-4f)) << apart;
+        // An eighth of the picture in one instant: it was put there.
+        const std::array<particle::Particle, 1> away{aside(21 * a_pixel)}, back{aside(-21 * a_pixel)};
+        expect(drawn({.particles = middle, .first = back, .last = away}, particle::Moment{.at = 1, .before = 0}, room.view) == drawn({.particles = away}, {}, room.view));
+        // Where nothing says how it goes, and at one moment of its way, it stands.
+        expect(drawn(goes, {}, room.view) == still);
+        expect(drawn(goes, particle::Moment{.at = 0.75f, .before = 0.75f}, room.view) == drawn({.particles = there}, {}, room.view));
+    };
+
     "a picture's shape and light: a ring lets the middle through, turned a quarter its stripe stands up"_test = [] {
         const Room room(false);
         // A ring: there between 0.5 and 0.9 of its half-width; and a stripe: the left half, red.
