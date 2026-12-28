@@ -25,13 +25,13 @@ sources  = ["src/*.cppm", "src/*.cpp"]
 cxxflags = ["-ffp-contract=off", "-fno-fast-math"]
 
 [build-dependencies]
-mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "e05e0be3d5a55177f33a4b91c75a191fce3cbcfc", host-module = true }
+mlibs.shader.rules = { git = "https://github.com/meng-engine/mlibs", rev = "7c1392a110aafe738dbbccd56250b085cf979d57", host-module = true }
 
 [dependencies]
 mrender.overlay = { path = ".." }
-mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "e05e0be3d5a55177f33a4b91c75a191fce3cbcfc" }
-mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "e05e0be3d5a55177f33a4b91c75a191fce3cbcfc" }
-mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "e05e0be3d5a55177f33a4b91c75a191fce3cbcfc" }
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "7c1392a110aafe738dbbccd56250b085cf979d57" }
+mlibs.math = { git = "https://github.com/meng-engine/mlibs", rev = "7c1392a110aafe738dbbccd56250b085cf979d57" }
+mlibs.geom = { git = "https://github.com/meng-engine/mlibs", rev = "7c1392a110aafe738dbbccd56250b085cf979d57" }
 
 [dev-dependencies]
 mcpplibs.mtest  = "0.11.7"

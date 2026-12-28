@@ -665,9 +665,9 @@ Result<void> VulkanDevice::claim(Window window) {
     if (made == 0) return fail(Errc::unsupported, "the window has no surface for Vulkan");
     surface_ = std::bit_cast<vk::SurfaceKHR>(made);
     vk::Bool32 shows = false;
-    if (!good(card_.getSurfaceSupportKHR(family_, surface_, &shows, calls_)) || !shows) {
+    if (const vk::Result said = card_.getSurfaceSupportKHR(family_, surface_, &shows, calls_); !good(said) || !shows) {
         instance_.destroySurfaceKHR(surface_, nullptr, calls_), surface_ = vk::SurfaceKHR{};
-        return fail(Errc::unsupported, std::format("{} does not show in this window", caps_.device));
+        return fail(Errc::unsupported, std::format("{} does not show in this window{}", caps_.device, good(said) ? std::string() : std::format(": {}", vk::to_string(said))));
     }
     window_ = std::move(window);
     return {};
