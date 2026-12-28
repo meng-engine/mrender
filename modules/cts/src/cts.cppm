@@ -19,6 +19,8 @@ export namespace mrender::cts {
 struct Options {
     // Where a failing comparison leaves both pictures (empty: nowhere).
     std::filesystem::path scratch;
+    // Every scene's picture as the device drew it (rgba8, rows tightly packed): for a device compared with another.
+    std::function<void(std::string_view scene, std::span<const std::byte> pixels)> drawn;
 };
 
 // The shader formats the renderer's pipelines are compiled to: what a device

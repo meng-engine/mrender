@@ -300,6 +300,7 @@ struct Rig {
         last = *report;
         auto bytes = d.read(target, {0, 0, W, H});
         if (!bytes) return std::format("{}: read back: {}", name, bytes.error().message);
+        if (running && running->options.drawn) running->options.drawn(name, *bytes);
         int worst = 0;
         std::size_t off = 0;
         std::uint32_t wx = 0, wy = 0;

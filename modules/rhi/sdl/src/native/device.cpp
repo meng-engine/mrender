@@ -233,61 +233,30 @@ constexpr std::uint32_t staging_alignment = 512;  // D3D12's placement alignment
 
 std::uint32_t align_up(std::uint32_t v, std::uint32_t a) { return (v + a - 1) / a * a; }
 
-// ── pipelines alike ─────────────────────────────────────────────────────
-
-// What a pipeline is made of, written out: two descriptions that say the same give the same bytes. Labels are not of it.
-template <class Value>
-void say(std::string& into, const Value& value) {
-    into.append(reinterpret_cast<const char*>(std::addressof(value)), sizeof value);
-}
-
-// The pipelines made, by what each is made of: two asked alike are one on the device, whoever asks, and one that nobody
-// holds any more is kept for the next to ask, `kept_unheld` of them at most — so another scene or another shot of the
-// same shaders and state makes none.
-template <class Native>
-class Alike {
-public:
-    struct One {
-        Native*       native = nullptr;
-        std::uint32_t held = 0;
-    };
-    using Entry = typename std::map<std::string, One>::iterator;
-    static constexpr std::size_t kept_unheld = 256;
-
-    [[nodiscard]] std::optional<Entry> take(const std::string& key) {
-        const auto found = made_.find(key);
-        if (found == made_.end()) return std::nullopt;
-        if (found->second.held++ == 0) std::erase(unheld_, found);
-        return found;
-    }
-    [[nodiscard]] Entry add(std::string key, Native* native) { return made_.try_emplace(std::move(key), One{native, 1}).first; }
-    template <class Release>
-    void leave(Entry one, const Release& release) {
-        if (--one->second.held != 0) return;
-        unheld_.push_back(one);
-        if (unheld_.size() <= kept_unheld) return;
-        release(unheld_.front()->second.native);
-        made_.erase(unheld_.front());
-        unheld_.erase(unheld_.begin());
-    }
-    template <class Release>
-    void release_all(const Release& release) {
-        for (auto& [key, one] : made_) release(one.native);
-        made_.clear(), unheld_.clear();
-    }
-
-private:
-    std::map<std::string, One> made_;
-    std::vector<Entry>         unheld_;  // the longest unheld first
-};
-
 // ── the device ───────────────────────────────────────────────────────────
 
 // The devices this module made and that live: `claim` takes only one of them (no RTTI to ask a Device's kind).
 std::mutex made_mutex;
 std::vector<const Device*> made_devices;
 
-class SdlDevice final : public Device {
+struct BufferSlot {
+    SDL_GPUBuffer* buffer = nullptr;
+    BufferDesc     desc;
+};
+struct TextureSlot {
+    SDL_GPUTexture* texture = nullptr;
+    TextureDesc     desc;
+};
+struct GraphicsSlot {
+    Alike<SDL_GPUGraphicsPipeline*>::Entry made;  // shared with every handle of a pipeline alike
+    GraphicsPipelineInfo                  info;
+};
+struct ComputeSlot {
+    Alike<SDL_GPUComputePipeline*>::Entry made;
+    ComputePipelineInfo                  info;
+};
+
+class SdlDevice final : public Tables<BufferSlot, TextureSlot, SDL_GPUSampler*, GraphicsSlot, ComputeSlot> {
 public:
     SdlDevice(SDL_GPUDevice* device, Caps caps) : device_(device), caps_(std::move(caps)) {
         {
@@ -353,26 +322,6 @@ public:
     }
     void destroy(ComputePipeline p) noexcept override {
         if (auto* s = compute_.get(p)) compute_made_.leave(s->made, [&](SDL_GPUComputePipeline* one) { SDL_ReleaseGPUComputePipeline(device_, one); }), compute_.erase(p);
-    }
-
-    std::size_t live() const noexcept override { return buffers_.size() + textures_.size() + samplers_.size() + graphics_.size() + compute_.size(); }
-
-    std::optional<BufferDesc> describe(Buffer b) const noexcept override {
-        const auto* s = buffers_.get(b);
-        return s ? std::optional(s->desc) : std::nullopt;
-    }
-    std::optional<TextureDesc> describe(Texture t) const noexcept override {
-        const auto* s = textures_.get(t);
-        return s ? std::optional(s->desc) : std::nullopt;
-    }
-    bool exists(Sampler s) const noexcept override { return samplers_.contains(s); }
-    std::optional<GraphicsPipelineInfo> describe(GraphicsPipeline p) const noexcept override {
-        const auto* s = graphics_.get(p);
-        return s ? std::optional(s->info) : std::nullopt;
-    }
-    std::optional<ComputePipelineInfo> describe(ComputePipeline p) const noexcept override {
-        const auto* s = compute_.get(p);
-        return s ? std::optional(s->info) : std::nullopt;
     }
 
     Result<void> wait(Submission s) override {
@@ -451,23 +400,10 @@ protected:
         if (d.more_targets.size() > max_more_targets || 1 + d.more_targets.size() > caps_.max_color_targets)
             return fail(Errc::unsupported, std::format("a pipeline of {} colour targets; the device has {} a pass", 1 + d.more_targets.size(), caps_.max_color_targets));
         const GraphicsPipelineInfo described_info = info_of(d);
-        std::string key;
-        if (auto said = say_shader(key, *d.vertex); !said) return std::unexpected(said.error());
-        if (auto said = say_shader(key, *d.fragment); !said) return std::unexpected(said.error());
-        say(key, d.vertex_buffers.size());
-        for (const VertexBufferLayout& layout : d.vertex_buffers) {
-            say(key, layout.stride), say(key, layout.per_instance), say(key, layout.attributes.size());
-            for (const VertexAttribute& a : layout.attributes) say(key, a.location), say(key, a.format), say(key, a.offset);
-        }
-        const auto say_blend = [&](Format format, const Blend& blend) {
-            say(key, format), say(key, blend.enabled), say(key, blend.src_color), say(key, blend.dst_color), say(key, blend.color_op);
-            say(key, blend.src_alpha), say(key, blend.dst_alpha), say(key, blend.alpha_op);
-        };
-        say_blend(d.target, d.blend);
-        say(key, d.more_targets.size());
-        for (const MoreTarget& more : d.more_targets) say_blend(more.format, more.blend);
-        say(key, d.topology), say(key, d.depth_target.has_value()), say(key, d.depth_target.value_or(Format{}));
-        say(key, d.depth.test), say(key, d.depth.write), say(key, d.depth.compare), say(key, d.samples);
+        const ShaderCode *vertex = pick(*d.vertex), *fragment = pick(*d.fragment);
+        for (const auto& [code, shader] : {std::pair{vertex, d.vertex}, std::pair{fragment, d.fragment}})
+            if (!code) return fail(Errc::unsupported, std::format("`{}` has no code this device takes", shader->entry));
+        std::string key = keys_.of(d, *vertex, *fragment);
         if (const auto alike = graphics_made_.take(key)) return graphics_.insert({*alike, described_info});
         const mlibs::trace::Span span("device.pipeline", "rhi");  // one made: what is taken from those made is not
         auto vs = shader(*d.vertex);
@@ -533,8 +469,8 @@ protected:
     Result<ComputePipeline> make(const ComputePipelineDesc& d) override {
         const ShaderCode* code = pick(*d.shader);
         if (!code) return fail(Errc::unsupported, std::format("`{}` has no code this device takes", d.shader->entry));
-        std::string key;
-        if (auto said = say_shader(key, *d.shader); !said) return std::unexpected(said.error());
+        std::string key = keys_.of(d, *code);
+        // REPEAT-OK: every backend asks first for one alike; what is made where there is none is its own
         if (const auto alike = compute_made_.take(key)) return compute_.insert({*alike, {counts(*d.shader)}});
         const mlibs::trace::Span span("device.pipeline", "rhi");
         const std::string entry(d.shader->entry);
@@ -628,43 +564,12 @@ private:
     bool        displayless_ = false;  // made for an offscreen window it could not claim
     bool        keeps_video_ = false;  // SDL's video is its ender's to give back
 
-    struct BufferSlot {
-        SDL_GPUBuffer* buffer = nullptr;
-        BufferDesc     desc;
-    };
-    struct TextureSlot {
-        SDL_GPUTexture* texture = nullptr;
-        TextureDesc     desc;
-    };
-    struct GraphicsSlot {
-        Alike<SDL_GPUGraphicsPipeline>::Entry made;  // shared with every handle of a pipeline alike
-        GraphicsPipelineInfo                  info;
-    };
-    struct ComputeSlot {
-        Alike<SDL_GPUComputePipeline>::Entry made;
-        ComputePipelineInfo                  info;
-    };
-
     // The code of the format this backend prefers among a shader's.
     const ShaderCode* pick(const ShaderDesc& d) const {
         for (ShaderFormat f : preference_)
             if (caps_.formats.has(f))
                 if (const ShaderCode* c = d.code_for(f)) return c;
         return nullptr;
-    }
-
-    // A shader as a pipeline's key has it: what the device is given of it, and its code by the number that code has here
-    // (the same bytes, the same number).
-    Result<void> say_shader(std::string& into, const ShaderDesc& d) {
-        const ShaderCode* code = pick(d);
-        if (!code) return fail(Errc::unsupported, std::format("`{}` has no code this device takes", d.entry));
-        const std::string_view bytes(reinterpret_cast<const char*>(code->bytes.data()), code->bytes.size());
-        auto found = codes_.find(bytes);
-        if (found == codes_.end()) found = codes_.emplace(std::string(bytes), static_cast<std::uint32_t>(codes_.size())).first;
-        say(into, found->second), say(into, code->format), say(into, d.stage), say(into, d.entry.size()), into.append(d.entry);
-        say(into, d.samplers), say(into, d.storage_textures), say(into, d.storage_buffers), say(into, d.uniform_buffers);
-        say(into, d.rw_storage_textures), say(into, d.rw_storage_buffers), say(into, d.threads);
-        return {};
     }
 
     Result<SDL_GPUShader*> shader(const ShaderDesc& d) {
@@ -732,15 +637,10 @@ private:
     SDL_GPUDevice*                                    device_;
     Caps                                              caps_;
     std::vector<ShaderFormat>                         preference_;
-    mlibs::memory::SlotMap<BufferSlot, BufferTag>                    buffers_;
-    mlibs::memory::SlotMap<TextureSlot, TextureTag>                  textures_;
-    mlibs::memory::SlotMap<SDL_GPUSampler*, SamplerTag>              samplers_;
-    mlibs::memory::SlotMap<GraphicsSlot, GraphicsPipelineTag>        graphics_;
-    mlibs::memory::SlotMap<ComputeSlot, ComputePipelineTag>          compute_;
     // The native pipelines the handles above are of, each made once for all alike.
-    Alike<SDL_GPUGraphicsPipeline>                                   graphics_made_;
-    Alike<SDL_GPUComputePipeline>                                    compute_made_;
-    std::map<std::string, std::uint32_t, std::less<>>                codes_;  // every shader code seen, numbered
+    Alike<SDL_GPUGraphicsPipeline*>                                   graphics_made_;
+    Alike<SDL_GPUComputePipeline*>                                    compute_made_;
+    PipelineKeys                                                     keys_;
     // A picture being read back, in a download buffer of its own; and the buffers of those read, for the next.
     struct Room {
         SDL_GPUTransferBuffer* buffer = nullptr;
