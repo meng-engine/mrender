@@ -92,7 +92,8 @@ vk::Result Memory::take(const vk::MemoryRequirements& of, For what, Piece& out) 
     info.allocationSize = made.size;
     info.memoryTypeIndex = *kind;
     if (const auto result = device_.allocateMemory(&info, nullptr, &made.memory, calls_); result != vk::Result::eSuccess) return result;
-    if (what.needs & vk::MemoryPropertyFlagBits::eHostVisible) {
+    // By its kind, not by who asks first: on a card with no memory apart from the program's, one kind is for both.
+    if (kinds_.memoryTypes[*kind].propertyFlags & vk::MemoryPropertyFlagBits::eHostVisible) {
         void* at = nullptr;
         if (const auto result = device_.mapMemory(made.memory, 0, vk::WholeSize, {}, &at, calls_); result != vk::Result::eSuccess) {
             device_.freeMemory(made.memory, nullptr, calls_);
