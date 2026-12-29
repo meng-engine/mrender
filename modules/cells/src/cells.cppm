@@ -28,9 +28,10 @@ struct Grid {
     float baseline = 12;
 };
 
-// A cell's style bits.
+// A cell's style bits. `inverse`: its two colours changed about, for who gives cells whose colours are the reader's own
+// (a terminal's program that asks for its default colours the other way about); a frame read from a list never has it.
 namespace style {
-inline constexpr std::uint8_t bold = 1, italic = 2, underline = 4, strikethrough = 8;
+inline constexpr std::uint8_t bold = 1, italic = 2, underline = 4, strikethrough = 8, inverse = 16;
 }
 
 struct Cell {

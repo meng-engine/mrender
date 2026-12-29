@@ -62,6 +62,7 @@ std::string attributes(const Cell& cell, Colors colors) {
     if (cell.style & style::bold) sgr += ";1";
     if (cell.style & style::italic) sgr += ";3";
     if (cell.style & style::underline) sgr += ";4";
+    if (cell.style & style::inverse) sgr += ";7";
     if (cell.style & style::strikethrough) sgr += ";9";
     sgr += ";" + colour(cell.foreground, false, colors) + ";" + colour(cell.background, true, colors) + "m";
     return sgr;

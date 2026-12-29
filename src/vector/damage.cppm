@@ -3,16 +3,25 @@
 // A renderer that keeps its surface between frames only needs to draw where
 // the new list can differ from the last one. The tracker splits a list into
 // segments by its node markers (`begin_node` … `end_node`; what lies outside
-// every node is the root's), and records for each segment a hash of its own
-// commands — draws, clips, transforms, layers, and which children it has, in
-// order — and the device bounds of its own draws and of its whole subtree.
-// Compared with the last list:
+// every node is the root's) and, within a node, by its part markers
+// (`begin_part` … `end_part`: a node that draws many things names each), and
+// records for each segment a hash of its own commands — draws, clips,
+// transforms, layers, and which children it has, in order — and the device
+// bounds of its own draws and of its whole subtree. Compared with the last
+// list:
 //
 //   - a segment whose own hash changed damages its old and new subtree (its
 //     clip, transform or layer may reach everything it contains);
 //   - a segment that appeared or disappeared damages its subtree;
+//   - what changed under an effect damages all the effect is on (it shows
+//     wherever the effect takes it);
 //   - a segment whose hash is the same but whose own bounds moved (its
 //     context moved it) damages its old and new own bounds.
+//
+// Where a segment's draws are is worked out only for one whose commands or
+// place are other than last time: what stays as it was costs its hash, and a
+// run the list was given with an id and a revision (DisplayList::append)
+// costs those two.
 //
 // The damage is returned as bands of whole rows: the CPU raster renders a
 // band byte-for-byte as it renders the same rows of the whole surface
@@ -91,19 +100,35 @@ public:
 
 private:
     struct Segment {
-        std::uint64_t key = 0;     // node id, and which occurrence of it (a node drawn twice)
+        std::uint64_t part = 0;    // of a node's part: its role and id (0: the node itself)
         std::uint32_t node = 0;
+        std::uint32_t occurrence = 0;  // which of the same node or part it is (one drawn twice)
         std::uint32_t order = 0;   // in the list, for telling occurrences apart
         std::uint64_t hash = 0;
         Rect          own;         // device bounds of its own draws (empty: none)
         Rect          subtree;     // and of everything it contains
         std::uint32_t parent = 0;
+        std::uint32_t scopes = 0;  // of a part: how many clips, transforms and layers were open at its start
+        bool          known = false;  // where it is, as last time: the same commands in the same place
+        Affine        placed;      // the transform and the clip it began under
+        Rect          clip;
+        [[nodiscard]] auto key() const noexcept { return std::tuple(node, part, occurrence); }
     };
-    void build(const DisplayList& list, float scale, std::int32_t width, std::int32_t height, const Resources& resources,
-               std::vector<Segment>& out);
+    // A draw of a segment's, its bounds found only where the segment is not `known`.
+    struct Draw {
+        std::uint32_t segment = 0;
+        std::size_t   command = 0;
+        Affine        transform;
+        Rect          clip;
+    };
+    // The list's segments, by key, into `current_`.
+    void build(const DisplayList& list, float scale, std::int32_t width, std::int32_t height, const Resources& resources);
     void add(const Rect& r);
 
     std::vector<Segment>       previous_, current_;
+    std::vector<Segment>       read_;       // the segments in the list's order, as they are read
+    std::vector<std::uint32_t> by_key_;
+    std::vector<Draw>          draws_;
     std::vector<std::uint32_t> stack_;
     std::vector<std::uint64_t> hashers_;
     std::vector<Affine>        transforms_;
@@ -111,6 +136,7 @@ private:
     std::vector<Rect>          rects_;
     std::vector<RowSpan>       rows_;
     std::vector<Rect>          backdrops_;  // the current list's backdrop effects' regions
+    std::vector<std::uint8_t>  layer_effects_;  // of the layers open: whether each has an effect
     // Images updated in place (ImageStore::update): each drawn image's
     // revision at the last update and at this one (by id, sorted once the
     // list is read: a frame of the same images allocates nothing), and what

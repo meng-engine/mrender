@@ -13,6 +13,11 @@ constexpr std::uint64_t fnv_basis = mlibs::hash::Fnv1a::offset;
 
 std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept { return mlibs::hash::Fnv1a(h).u64(v).value(); }
 
+// A part of a node by what names it: its role and its id (never 0, the node itself).
+std::uint64_t part_key(const PartFrame& part) noexcept {
+    return mlibs::hash::Fnv1a().text(part.role).u64(part.role.size()).text(part.id).value() | 1;
+}
+
 Rect points_bounds(std::span<const Point> points) noexcept {
     if (points.empty()) return {};
     float l = points[0].x, t = points[0].y, r = l, b = t;
@@ -121,9 +126,10 @@ std::optional<Rect> device_bounds(const Command& command, const Affine& m, Glyph
         command);
 }
 
-void DamageTracker::build(const DisplayList& list, float scale, std::int32_t width, std::int32_t height, const Resources& resources,
-                          std::vector<Segment>& out) {
+void DamageTracker::build(const DisplayList& list, float scale, std::int32_t width, std::int32_t height, const Resources& resources) {
+    std::vector<Segment>& out = read_;
     out.clear();
+    draws_.clear();
     stack_.clear();
     hashers_.clear();
     transforms_.clear();
@@ -135,34 +141,70 @@ void DamageTracker::build(const DisplayList& list, float scale, std::int32_t wid
     stack_.push_back(0);
     hashers_.push_back(fnv_basis);
     std::uint32_t order = 0;
+    // The layers open, and of those the ones with an effect: what is drawn in one may show anywhere in its reach.
+    std::uint32_t layers = 0, effected = 0;
+    layer_effects_.clear();
     bool bounds_measured=false;
+    // Of the runs given with an id and a revision: the next one, where the one read now ends, and what stands for its commands.
+    const auto    runs = list.kept_runs();
+    std::size_t   next_run = 0, run_ends = 0, command_index = 0;
+    std::uint64_t run_is = 0;
+    const auto scopes = [&] { return static_cast<std::uint32_t>(transforms_.size() + clips_.size()) + layers; };
+    const auto open = [&](std::uint32_t node, std::uint64_t part) {
+        Segment s;
+        s.node = node;
+        s.part = part;
+        s.order = ++order;
+        s.parent = stack_.back();
+        s.scopes = scopes();
+        s.placed = transforms_.back();
+        s.clip = clips_.back();
+        out.push_back(s);
+        stack_.push_back(static_cast<std::uint32_t>(out.size() - 1));
+        hashers_.push_back(command_index < run_ends ? run_is : fnv_basis);
+    };
+    const auto close = [&] {
+        Segment& s = out[stack_.back()];
+        s.hash = hashers_.back();
+        stack_.pop_back();
+        hashers_.pop_back();
+        // A part that leaves a clip, a transform or a layer open reaches what its node draws after it; and what changed
+        // under an effect shows wherever the effect takes it, which is the drawing of the node the effect is on.
+        if (effected > 0 || (s.part != 0 && s.scopes != scopes())) hashers_.back() = mix(hashers_.back(), s.hash);
+    };
     const auto commands=list.commands();
-    for (std::size_t command_index=0;command_index<commands.size();++command_index) {
+    for (;command_index<commands.size();++command_index) {
         const Command& command=commands[command_index];
         const std::uint32_t at = stack_.back();
+        if (next_run < runs.size() && runs[next_run].first == command_index) {
+            const DisplayList::KeptRun& run = runs[next_run++];
+            run_is = mix(mix(fnv_basis, run.id), run.revision);
+            hashers_.back() = mix(hashers_.back(), run_is);
+            run_ends = run.first + run.count;
+        }
         if (const auto* begin = std::get_if<BeginNode>(&command)) {
             // The parent's hash records the child, in order.
             hashers_.back() = mix(hashers_.back(), 0x9e3779b97f4a7c15ull ^ begin->node);
-            Segment s;
-            s.node = begin->node;
-            s.order = ++order;
-            s.parent = at;
-            out.push_back(s);
-            stack_.push_back(static_cast<std::uint32_t>(out.size() - 1));
-            hashers_.push_back(fnv_basis);
+            open(begin->node, 0);
             continue;
         }
         if (std::holds_alternative<EndNode>(command)) {
-            if (stack_.size() <= 1) continue;  // unbalanced: the root never ends
-            Segment& s = out[stack_.back()];
-            s.hash = hashers_.back();
-            s.subtree = s.subtree.united(s.own);
-            out[s.parent].subtree = out[s.parent].subtree.united(s.subtree);
-            stack_.pop_back();
-            hashers_.pop_back();
+            while (stack_.size() > 1 && out[stack_.back()].part != 0) close();  // a part its node left open
+            if (stack_.size() > 1) close();  // unbalanced: the root never ends
             continue;
         }
-        hashers_.back() = hash_command(command, hashers_.back());
+        if (const auto* begin = std::get_if<BeginPart>(&command); begin && begin->frame) {
+            const std::uint64_t part = part_key(*begin->frame);
+            hashers_.back() = mix(hashers_.back(), part);
+            // Under an effect a part is its node's own drawing: what of it changed shows wherever the effect takes it.
+            if (effected == 0) open(out[at].node, part);
+            continue;
+        }
+        if (std::holds_alternative<EndPart>(command)) {
+            if (effected == 0 && out[at].part != 0) close();
+            continue;
+        }
+        if (command_index >= run_ends) hashers_.back() = hash_command(command, hashers_.back());
         const Affine& m = transforms_.back();
         if (const auto* t = std::get_if<PushTransform>(&command)) {
             transforms_.push_back(m * t->transform);
@@ -174,7 +216,17 @@ void DamageTracker::build(const DisplayList& list, float scale, std::int32_t wid
             clips_.push_back(clips_.back().intersection(grow(mapped(m, points_bounds(cp->path.points)), 1)));
         } else if (std::holds_alternative<PopClip>(command)) {
             if (clips_.size() > 1) clips_.pop_back();
-        } else if (const auto* layer = std::get_if<PushLayer>(&command); layer && layer->effect.id != 0) {
+        } else if (std::holds_alternative<PopLayer>(command)) {
+            if (layers > 0) {
+                --layers;
+                effected -= layer_effects_.back();
+                layer_effects_.pop_back();
+            }
+        } else if (const auto* layer = std::get_if<PushLayer>(&command)) {
+            ++layers;
+            layer_effects_.push_back(layer->effect.id != 0 ? 1 : 0);
+            effected += layer_effects_.back();
+            if (layer->effect.id == 0) continue;
             // An effect may move pixels up to its reach outside the layer (D-68):
             // all of that is the node's own drawing.
             std::vector<float>& params = params_;
@@ -192,12 +244,14 @@ void DamageTracker::build(const DisplayList& list, float scale, std::int32_t wid
             if (!visible.empty()) out[at].own = out[at].own.united(visible);
             // An effect that reads its backdrop changes when anything under it does.
             if (const EffectInfo* info = effects().info(layer->effect); info && info->backdrop && !visible.empty()) backdrops_.push_back(visible);
-        } else if (auto b = device_bounds(command, m, resources.glyphs)) {
-            const Rect visible = b->intersection(clips_.back());
-            if (!visible.empty()) out[at].own = out[at].own.united(visible);
+        } else {
+            draws_.push_back({at, command_index, m, clips_.back()});
             // An image updated in place since the last list: its command is the same, its pixels are not —
             // what changed of it, mapped from its source to where it is drawn.
-            if (const auto* image = std::get_if<DrawImage>(&command); image && resources.images && !visible.empty()) {
+            if (const auto* image = std::get_if<DrawImage>(&command); image && resources.images) {
+                const std::optional<Rect> bounds = device_bounds(command, m, resources.glyphs);
+                const Rect visible = bounds ? bounds->intersection(clips_.back()) : Rect{};
+                if (visible.empty()) continue;
                 const std::uint64_t revision = resources.images->revision(image->image);
                 next_image_revisions_.emplace_back(image->image.id, revision);
                 const auto seen = std::ranges::lower_bound(image_revisions_, image->image.id, {}, &std::pair<std::uint32_t, std::uint64_t>::first);
@@ -224,22 +278,41 @@ void DamageTracker::build(const DisplayList& list, float scale, std::int32_t wid
         }
     }
     // Close what the list left open, the root last.
-    while (!stack_.empty()) {
-        Segment& s = out[stack_.back()];
-        s.hash = hashers_.back();
-        s.subtree = s.subtree.united(s.own);
-        if (stack_.size() > 1) out[s.parent].subtree = out[s.parent].subtree.united(s.subtree);
-        stack_.pop_back();
-        hashers_.pop_back();
+    while (stack_.size() > 1) close();
+    out.front().hash = hashers_.back();
+    // Each node and part, and which of its occurrences (in list order).
+    by_key_.resize(out.size());
+    std::iota(by_key_.begin(), by_key_.end(), 0u);
+    std::ranges::sort(by_key_, {}, [&](std::uint32_t at) { return std::tuple(out[at].node, out[at].part, at); });
+    for (std::size_t i = 1; i < out.size(); ++i) {
+        const Segment& before = out[by_key_[i - 1]];
+        Segment&       here = out[by_key_[i]];
+        if (before.node == here.node && before.part == here.part) here.occurrence = before.occurrence + 1;
     }
-    // Keys: the node, and which of its occurrences (in list order).
-    std::ranges::sort(out, [](const Segment& a, const Segment& b) { return a.node != b.node ? a.node < b.node : a.order < b.order; });
-    std::uint64_t occurrence = 0;
-    for (std::size_t i = 0; i < out.size(); ++i) {
-        occurrence = i > 0 && out[i - 1].node == out[i].node ? occurrence + 1 : 0;
-        out[i].key = (occurrence << 32) | out[i].node;
+    // One with the same commands in the same place is where it was; the others' draws are looked at.
+    if (valid_ && scale == scale_ && width == width_ && height == height_) {
+        std::size_t last = 0;
+        for (const std::uint32_t at : by_key_) {
+            Segment& here = out[at];
+            while (last < previous_.size() && previous_[last].key() < here.key()) ++last;
+            if (last == previous_.size()) break;
+            const Segment& before = previous_[last];
+            if (before.key() == here.key() && before.hash == here.hash && before.placed == here.placed && before.clip == here.clip) here.own = before.own, here.known = true;
+        }
     }
-    std::ranges::sort(out, {}, &Segment::key);
+    for (const Draw& draw : draws_) {
+        Segment& of = out[draw.segment];
+        if (of.known) continue;
+        if (const auto bounds = device_bounds(commands[draw.command], draw.transform, resources.glyphs))
+            if (const Rect visible = bounds->intersection(draw.clip); !visible.empty()) of.own = of.own.united(visible);
+    }
+    // A segment after the one it is in: each one's whole into that, from the last.
+    for (std::size_t at = out.size(); at-- > 0;) {
+        out[at].subtree = out[at].subtree.united(out[at].own);
+        if (at > 0) out[out[at].parent].subtree = out[out[at].parent].subtree.united(out[at].subtree);
+    }
+    current_.clear();
+    for (const std::uint32_t at : by_key_) current_.push_back(out[at]);
 }
 
 Rect DamageTracker::drawn(std::uint32_t node) const noexcept {
@@ -261,7 +334,7 @@ std::span<const RowSpan> DamageTracker::update(const DisplayList& list, std::int
     backdrops_.clear();
     image_damage_.clear();
     next_image_revisions_.clear();
-    build(list, scale, width, height, resources, current_);
+    build(list, scale, width, height, resources);
     for (const Rect& r : image_damage_) add(r);
     std::ranges::sort(next_image_revisions_);  // by id (an image drawn twice has one revision a frame)
     image_revisions_.swap(next_image_revisions_);
@@ -271,9 +344,9 @@ std::span<const RowSpan> DamageTracker::update(const DisplayList& list, std::int
     } else {
         std::size_t i = 0, j = 0;
         while (i < previous_.size() || j < current_.size()) {
-            if (j == current_.size() || (i < previous_.size() && previous_[i].key < current_[j].key)) {
+            if (j == current_.size() || (i < previous_.size() && previous_[i].key() < current_[j].key())) {
                 add(previous_[i++].subtree);  // gone
-            } else if (i == previous_.size() || current_[j].key < previous_[i].key) {
+            } else if (i == previous_.size() || current_[j].key() < previous_[i].key()) {
                 add(current_[j++].subtree);  // new
             } else {
                 const Segment& a = previous_[i++];
