@@ -16,7 +16,7 @@ Paths, paints, gradients, strokes, clips, transforms, layers with blend modes an
 It renders through `mrender.raster`, byte for byte the same on every platform, records which node drew each pixel, and reports what a CPU cannot draw (effects without a CPU path, external textures).
 
 - **Raster**: sparse cells and runs of coverage, exact integer coverage, rectangles without coverage, strokes (caps, joins, dashes, trims), gradients through premultiplied tables, 14 blend modes, box shadows. Details: [src/raster](../src/raster/README.md).
-- **Damage**: a `DamageTracker` compares a list with the previous one segment by segment and returns the rows that can differ. Drawing only those rows (`CpuOptions::rows`) gives the full render's bytes ([damage_test](../tests/vector/damage_test.cpp)).
+- **Damage**: a `DamageTracker` compares a list with the previous one segment by segment — a node, or a part of one that it names — and returns the rows that can differ. Where a segment's draws are is worked out only when it changed or moved; a run appended with an id and a revision is compared by those two. Drawing only those rows (`CpuOptions::rows`) gives the full render's bytes ([damage_test](../tests/vector/damage_test.cpp)).
 - **Parallel**: with `CpuOptions::parallel` the rows are cut into bands drawn at once; the bytes are the serial render's.
 - **Measure**: `CpuOptions::measure` fills `RenderReport::kinds`, count and time per kind of command.
 - **Content-sized layers**: `push_layer` with `LayerBoundsMode::content` takes the union of the commands drawn and the declared shapes; `LayerBoundsMap` computes it once for CPU, GPU and damage.

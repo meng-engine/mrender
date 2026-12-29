@@ -7,7 +7,7 @@ namespace mrender::cells {
     float baseline = 12;
   };
   namespace style {
-    inline constexpr std::uint8_t bold = 1, italic = 2, underline = 4, strikethrough = 8;
+    inline constexpr std::uint8_t bold = 1, italic = 2, underline = 4, strikethrough = 8, inverse = 16;
   }
   struct Cell {
     std::string text = " ";

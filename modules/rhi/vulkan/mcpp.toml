@@ -1,0 +1,34 @@
+# mrender.rhi.vulkan — mlibs.rhi over Vulkan's own functions, wherever they come from: the system's loader, or a driver
+# that is a part of the program (an ok image's). One backend for both, no window system's library.
+[package]
+namespace   = "mrender.rhi"
+name        = "vulkan"
+version     = "0.1.0"
+description = "mlibs.rhi over Vulkan's functions, the system's or a driver the program brings"
+license     = "Apache-2.0"
+repo        = "https://github.com/meng-engine/mrender"
+
+[package.metadata.openmui]
+maturity = "experimental"  # release plan §2.1: stable, preview or experimental (lint maturity)
+separate = "platform: Vulkan by its functions alone, natively and in an image, where SDL is not"
+kind = "backend"
+agent = { part = "mrender.frame" }
+
+[targets.mrender-rhi-vulkan]
+kind = "lib"
+
+[build]
+sources = ["src/*.cppm", "src/*.cpp"]
+
+[dependencies]
+mcpplibs.os        = "0.4.27"
+khronos.vulkan-hpp = "1.4.357.2"  # Khronos' own module of its functions and types
+mlibs.rhi = { git = "https://github.com/meng-engine/mlibs", rev = "310af8699dda4c65c93207699ee51333f5077f23" }
+mlibs.memory = { git = "https://github.com/meng-engine/mlibs", rev = "310af8699dda4c65c93207699ee51333f5077f23" }
+
+[dev-dependencies]
+mcpplibs.mtest = "0.11.7"
+mlibs.utils = { git = "https://github.com/meng-engine/mlibs", rev = "310af8699dda4c65c93207699ee51333f5077f23" }
+mlibs.rhi.cts = { git = "https://github.com/meng-engine/mlibs", rev = "310af8699dda4c65c93207699ee51333f5077f23" }
+mrender.cts = { path = "../../cts" }
+mrender.rhi.sdl = { path = "../sdl" }  # the same pictures on the same card, by the other way

@@ -5,6 +5,7 @@ mrender's implementations of the GPU abstraction [mlibs.rhi](https://github.com/
 | Package | |
 |---|---|
 | [sdl](sdl) | `mrender.rhi.sdl`: `mlibs.rhi` on SDL_GPU — Vulkan, Metal, Direct3D 12 |
+| [vulkan](vulkan) | `mrender.rhi.vulkan`: on Vulkan by its one entry, whoever gives it — the system's loader, or a driver of no platform |
 | [webgpu](webgpu) | `mrender.rhi.webgpu`: on the page's WebGPU — the Web's main path, WGSL shaders |
 | [webgl](webgl) | `mrender.rhi.webgl`: on the page's WebGL2 — the Web's compatibility path, ESSL shaders, no compute |
 

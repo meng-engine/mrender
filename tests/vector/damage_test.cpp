@@ -177,6 +177,135 @@ static UTest cases{"render.damage", [] {
         expect(p.rows > 0 && p.rows < static_cast<std::size_t>(H)) << std::format("{} rows", p.rows);
     };
 
+    "a node's parts: what changed of a part redraws that part alone, whatever it does to the rest"_test = [] {
+        struct Sheet {
+            int   changed = -1;       // the row whose colour is another
+            int   rows = 12;
+            float shift = 0;          // each row moved, by a transform of its own
+            float reach = 0;          // under a blur that far, where not 0
+            bool  leaves_open = false;  // the third row leaves its clip open over what is after it
+            float clip = 200;
+        };
+        const auto draw = [](render::DisplayList& dl, const Sheet& s) {
+            dl.clear();
+            dl.fill_rect({0, 0, W, H}, geom::Color::white());
+            dl.begin_node(1);
+            const auto blur = render::effects().find("blur");
+            const std::array params{s.reach};
+            if (s.reach > 0) dl.push_layer(1, render::BlendMode::normal, blur.value(), params, {0, 0, W, H});
+            for (int row = 0; row < s.rows; ++row) {
+                const std::string id = std::to_string(row);
+                dl.begin_part({.role = "row", .id = id, .allocation = {10, 4.0f + 18 * static_cast<float>(row), 200, 16}});
+                dl.push_transform(geom::Affine::translate(s.shift, 0));
+                if (row == 2 && s.leaves_open) dl.push_clip({10, 4, s.clip, 220}, {});
+                dl.fill_rect({10, 4.0f + 18 * static_cast<float>(row), 200, 16}, geom::Color::hex(row == s.changed ? 0xef4444 : 0x22c55e));
+                dl.pop_transform();
+                dl.end_part();
+            }
+            if (s.leaves_open) dl.pop_clip();
+            if (s.reach > 0) dl.pop_layer();
+            dl.end_node();
+        };
+        render::DisplayList   list;
+        raster::Surface       kept{W, H};
+        render::CpuRenderer   renderer;
+        render::DamageTracker tracker;
+        tracker.merge_gap = 0;
+        const auto step = [&](const Sheet& s, std::string_view what) {
+            draw(list, s);
+            const auto spans = tracker.update(list, W, H, 1);
+            std::size_t rows = 0;
+            for (const auto& each : spans) rows += static_cast<std::size_t>(each.bottom - each.top);
+            if (!spans.empty()) (void)renderer.render(list, kept, {}, {.background = geom::Color::white(), .rows = spans});
+            raster::Surface     full(W, H);
+            render::CpuRenderer fresh;
+            (void)fresh.render(list, full, {}, {.background = geom::Color::white()});
+            expect(std::ranges::equal(kept.bytes(), full.bytes())) << what;
+            return rows;
+        };
+        (void)step({}, "first");
+        expect(eq(step({}, "nothing"), std::size_t{0}));
+        const std::size_t one = step({.changed = 5}, "one row's colour");
+        expect(one >= 16 && one <= 20) << std::format("one row of 16 changed, {} rows of pixels drawn again", one);
+        const std::size_t two = step({.changed = 7}, "that row back, another changed");
+        expect(two <= 40) << std::format("two rows changed, {} drawn again", two);
+        (void)step({.changed = 7, .shift = 12}, "every row moved");
+        (void)step({.changed = 7, .rows = 9, .shift = 12}, "rows gone");
+        (void)step({.rows = 9, .leaves_open = true}, "a part that leaves a clip open");
+        (void)step({.rows = 9, .leaves_open = true, .clip = 90}, "and that clip narrowed: the parts after it");
+        (void)step({.changed = 5, .reach = 6}, "under an effect");
+        (void)step({.changed = 6, .reach = 6}, "a part changed under it: what shows is as far as it reaches");
+    };
+
+    "a run given with an id and a revision: the same where both are, drawn again where one is another"_test = [] {
+        render::DisplayList content, list;
+        const auto fill = [&](geom::Color ink, float width) {
+            content.clear();
+            content.fill_rect({0, 0, width, 12}, ink);
+            content.begin_node(7);
+            content.fill_round_rect({4, 2, width / 2, 8}, geom::CornerRadii::all(3), render::Paint::solid(geom::Color::white()));
+            content.end_node();
+        };
+        raster::Surface       kept{W, H};
+        render::CpuRenderer   renderer;
+        render::DamageTracker tracker;
+        tracker.merge_gap = 0;
+        const auto step = [&](float y, std::uint64_t revision) {
+            list.clear();
+            list.fill_rect({0, 0, W, H}, geom::Color::white());
+            list.begin_node(1);
+            list.push_transform(geom::Affine::translate(20, y));
+            list.append(content, 31, revision);
+            list.pop_transform();
+            list.end_node();
+            std::size_t rows = 0;
+            const auto  spans = tracker.update(list, W, H, 1);
+            for (const auto& each : spans) rows += static_cast<std::size_t>(each.bottom - each.top);
+            if (!spans.empty()) (void)renderer.render(list, kept, {}, {.background = geom::Color::white(), .rows = spans});
+            raster::Surface     full(W, H);
+            render::CpuRenderer fresh;
+            (void)fresh.render(list, full, {}, {.background = geom::Color::white()});
+            expect(std::ranges::equal(kept.bytes(), full.bytes())) << std::format("at {}, revision {}", y, revision);
+            return rows;
+        };
+        fill(geom::Color::hex(0x22c55e), 60);
+        (void)step(30, 1);
+        expect(eq(step(30, 1), std::size_t{0}));
+        fill(geom::Color::hex(0xef4444), 140);
+        const std::size_t changed = step(30, 2);
+        expect(changed >= 12 && changed <= 14) << changed;
+        (void)step(90, 2);
+        fill(geom::Color::hex(0x3b82f6), 220);
+        (void)step(90, 3);
+        (void)step(12, 3);
+    };
+
+    "a node changed under its parent's effect: what shows is as far as the effect takes it"_test = [] {
+        const auto draw = [](render::DisplayList& dl, geom::Color ink) {
+            dl.clear();
+            dl.fill_rect({0, 0, W, H}, geom::Color::white());
+            dl.begin_node(1);
+            const std::array params{8.0f};
+            dl.push_layer(1, render::BlendMode::normal, render::effects().find("blur").value(), params, {40, 40, 200, 150});
+            dl.begin_node(2);
+            dl.fill_rect({100, 100, 60, 30}, ink);
+            dl.end_node();
+            dl.pop_layer();
+            dl.end_node();
+        };
+        render::DisplayList   list;
+        raster::Surface       kept{W, H}, full{W, H};
+        render::CpuRenderer   renderer, fresh;
+        render::DamageTracker tracker;
+        for (const geom::Color ink : {geom::Color::hex(0x22c55e), geom::Color::hex(0xef4444)}) {
+            draw(list, ink);
+            const auto spans = tracker.update(list, W, H, 1);
+            (void)renderer.render(list, kept, {}, {.background = geom::Color::white(), .rows = spans});
+            (void)fresh.render(list, full, {}, {.background = geom::Color::white()});
+            expect(std::ranges::equal(kept.bytes(), full.bytes())) << "the kept picture is the whole one's";
+        }
+    };
+
     "an image updated in place: its revisions, and only what changed redrawn — exactly"_test = [] {
         render::ImageStore store;
         constexpr int side = 64;
