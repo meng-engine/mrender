@@ -298,29 +298,29 @@ Rgba8 over(Rgba8 src, Rgba8 dst) noexcept {
 // flies in a seeded direction `spread` far while falling `gravity`, and fades.
 // Progress 0 is the layer as it is; 1, every particle gone. Run backwards it
 // gathers the layer out of a cloud.
+//
+// The layer is cut into cells from its corner; those upon the surface alone are looked at, however large it is.
 struct ParticlesFrame {
-    float spread, gravity;
-    int   size;
-    float stagger;
-    int   x0, y0, x1, y1;
+    int size;
+    int x0, y0, x1, y1;    // what is looked at: from the first cell's corner to the layer's end or the surface's
+    int first_i, first_j;  // which cell of the layer that first one is
 };
-ParticlesFrame particles_frame(std::span<const float> params, float scale, mlibs::geom::Rect layer) {
-    return {params[2] * scale,
-            params[3] * scale,
-            std::max(1, static_cast<int>(std::round(params[4] * scale))),
-            std::clamp(params[5], 0.0f, 0.95f),
-            static_cast<int>(std::floor(layer.x)),
-            static_cast<int>(std::floor(layer.y)),
-            static_cast<int>(std::ceil(layer.right())),
-            static_cast<int>(std::ceil(layer.bottom()))};
+ParticlesFrame particles_frame(std::span<const float> params, float scale, mlibs::geom::Rect layer, mlibs::geom::Size surface) {
+    const int size = std::max(1, static_cast<int>(std::round(params[4] * scale)));
+    const int left = static_cast<int>(std::floor(layer.x)), top = static_cast<int>(std::floor(layer.y));
+    const int i = left < 0 ? -left / size : 0, j = top < 0 ? -top / size : 0;
+    return {size, left + i * size, top + j * size, static_cast<int>(std::min(std::ceil(layer.right()), surface.width)),
+            static_cast<int>(std::min(std::ceil(layer.bottom()), surface.height)), i, j};
 }
 
 void particles(const EffectInput& in) {
     const float p = in.params[0], seed = in.params[1];
-    const auto [spread, gravity, size, stagger, x0, y0, x1, y1] = particles_frame(in.params, in.scale, in.layer);
+    const float spread = in.params[2] * in.scale, gravity = in.params[3] * in.scale, stagger = std::clamp(in.params[5], 0.0f, 0.95f);
+    const auto [size, x0, y0, x1, y1, first_i, first_j] =
+        particles_frame(in.params, in.scale, in.layer, {static_cast<float>(in.source.width()), static_cast<float>(in.source.height())});
     for (int cy = y0; cy < y1; cy += size)
         for (int cx = x0; cx < x1; cx += size) {
-            const std::int64_t i = (cx - x0) / size, j = (cy - y0) / size;
+            const std::int64_t i = first_i + (cx - x0) / size, j = first_j + (cy - y0) / size;
             const float delay = hash01(seed, i, j, 1) * stagger;
             const float q = clamp01((p - delay) / (1 - stagger));
             if (q >= 1) continue;
@@ -656,7 +656,7 @@ void metaball(const EffectInput& in) {
     });
 }
 
-void derive_glass(std::span<const float>, float, mlibs::geom::Rect, EffectFrame&) {}
+void derive_glass(std::span<const float>, float, mlibs::geom::Rect, mlibs::geom::Size, EffectFrame&) {}
 
 float no_reach(std::span<const float>) { return 0; }
 
@@ -664,35 +664,36 @@ float no_reach(std::span<const float>) { return 0; }
 
 namespace fx = shaders;  // shaders/effects/*.slang
 
-void derive_dissolve(std::span<const float> p, float scale, mlibs::geom::Rect, EffectFrame& out) { out.derived[0] = dissolve_cell(p, scale); }
-void derive_wipe(std::span<const float> p, float, mlibs::geom::Rect layer, EffectFrame& out) {
+void derive_dissolve(std::span<const float> p, float scale, mlibs::geom::Rect, mlibs::geom::Size, EffectFrame& out) { out.derived[0] = dissolve_cell(p, scale); }
+void derive_wipe(std::span<const float> p, float, mlibs::geom::Rect layer, mlibs::geom::Size, EffectFrame& out) {
     const WipeFrame w = wipe_frame(p, layer);
     out.derived = {w.c, w.sn, w.lo, w.span, 0, 0, 0, 0};
 }
-void derive_reveal(std::span<const float> p, float, mlibs::geom::Rect layer, EffectFrame& out) {
+void derive_reveal(std::span<const float> p, float, mlibs::geom::Rect layer, mlibs::geom::Size, EffectFrame& out) {
     const RevealFrame r = reveal_frame(p, layer);
     out.derived = {r.cx, r.cy, r.far, 0, 0, 0, 0, 0};
 }
 void rows_displace(std::span<const float> p, float scale, std::span<float> out) {
     for (std::size_t y = 0; y < out.size(); ++y) out[y] = displace_row(p, scale, static_cast<int>(y));
 }
-void derive_chromatic(std::span<const float> p, float scale, mlibs::geom::Rect, EffectFrame& out) {
+void derive_chromatic(std::span<const float> p, float scale, mlibs::geom::Rect, mlibs::geom::Size, EffectFrame& out) {
     const mlibs::geom::Point o = chromatic_offset(p, scale);
     out.derived[0] = o.x;
     out.derived[1] = o.y;
 }
-void derive_blur(std::span<const float> p, float scale, mlibs::geom::Rect, EffectFrame& out) { out.derived[0] = static_cast<float>(blur_radius(p, scale)); }
-void derive_pixelate(std::span<const float> p, float scale, mlibs::geom::Rect layer, EffectFrame& out) {
+void derive_blur(std::span<const float> p, float scale, mlibs::geom::Rect, mlibs::geom::Size, EffectFrame& out) { out.derived[0] = static_cast<float>(blur_radius(p, scale)); }
+void derive_pixelate(std::span<const float> p, float scale, mlibs::geom::Rect layer, mlibs::geom::Size, EffectFrame& out) {
     const auto [size, x, y, weight] = pixelate_grid(p, scale, layer);
     out.derived[0] = static_cast<float>(size);
     out.derived[1] = static_cast<float>(x);
     out.derived[2] = static_cast<float>(y);
     out.derived[3] = static_cast<float>(weight);
 }
-void derive_particles(std::span<const float> p, float scale, mlibs::geom::Rect layer, EffectFrame& out) {
-    const ParticlesFrame f = particles_frame(p, scale, layer);
-    out.derived = {static_cast<float>(f.size), static_cast<float>(f.x0), static_cast<float>(f.y0), static_cast<float>(f.x1),
-                   static_cast<float>(f.y1),   f.stagger,                  f.spread,                   f.gravity};
+void derive_particles(std::span<const float> p, float scale, mlibs::geom::Rect layer, mlibs::geom::Size surface, EffectFrame& out) {
+    const ParticlesFrame f = particles_frame(p, scale, layer, surface);
+    const auto cells = [&](int from, int to) { return static_cast<float>(to > from ? (to - from + f.size - 1) / f.size : 0); };
+    out.derived = {static_cast<float>(f.size), static_cast<float>(f.x0),      static_cast<float>(f.y0),      cells(f.x0, f.x1),
+                   cells(f.y0, f.y1),          static_cast<float>(f.first_i), static_cast<float>(f.first_j), 0};
 }
 
 EffectGpu pixel(const mlibs::rhi::ShaderDesc& fs, decltype(EffectGpu::derive) derive = nullptr, decltype(EffectGpu::rows) rows = nullptr) {
@@ -998,6 +999,17 @@ std::vector<float> EffectRegistry::params(EffectRef ref, std::span<const std::pa
         out.push_back(v);
     }
     return out;
+}
+
+void EffectRegistry::params(EffectRef ref, std::span<const float> given, std::vector<float>& out) const {
+    out.assign(given.begin(), given.end());
+    const EffectInfo* e = info(ref);
+    if (!e) return;
+    out.resize(std::max(out.size(), e->params.size()), std::numeric_limits<float>::quiet_NaN());
+    for (std::size_t index = 0; index < e->params.size(); ++index) {
+        const EffectParam& param = e->params[index];
+        out[index] = std::isnan(out[index]) ? param.value : std::max(std::min(out[index], param.max), param.min);
+    }
 }
 
 float EffectRegistry::reach(EffectRef ref, std::span<const float> params) const {

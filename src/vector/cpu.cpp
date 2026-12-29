@@ -138,11 +138,13 @@ public:
     GlyphMask mask(FontRef font, std::uint32_t glyph, float size, Point fraction) override {
         const MaskKey k{font.id, glyph, size, fraction.x, fraction.y};
         if (resolving_) {
-            if (MaskSlot* s = find(k, true); s && !s->used) {
+            MaskSlot* s = find(k, true);
+            if (!s) return {};
+            if (!s->used) {
                 *s = {k, source_->mask(font, glyph, size, fraction), true};
                 ++mask_count_;
             }
-            return {};
+            return s->mask;
         }
         const MaskSlot* s = find(k, false);  // read only: bands call this at the same time
         return s && s->used ? s->mask : GlyphMask{};
@@ -150,11 +152,13 @@ public:
     mrender::raster::PathData outline(FontRef font, std::uint32_t glyph) override {
         const std::uint64_t k = (static_cast<std::uint64_t>(font.id) << 32) | glyph;
         if (resolving_) {
-            if (OutlineSlot* s = find_outline(k, true); s && !s->used) {
+            OutlineSlot* s = find_outline(k, true);
+            if (!s) return {};
+            if (!s->used) {
                 *s = {k, source_->outline(font, glyph), true};
                 ++outline_count_;
             }
-            return {};
+            return s->data;
         }
         const OutlineSlot* s = find_outline(k, false);
         return s && s->used ? s->data : mrender::raster::PathData{};
@@ -267,8 +271,8 @@ void resolve_glyphs(const DisplayList& list, GlyphSource& glyphs, const Affine& 
                 const MaskCall call = mask_call(pl.pen, c->size, m);
                 (void)glyphs.mask(c->font, g.id, call.size, call.fraction);
             } else {
-                if (glyphs.outline(c->font, g.id).verbs.empty())
-                    (void)glyphs.mask(c->font, g.id, c->size * m.max_scale(), {0, 0});  // a colour glyph's image
+                if (glyphs.outline(c->font, g.id).verbs.empty() || coloured(glyphs, c->font, g.id))
+                    (void)glyphs.mask(c->font, g.id, c->size * image_scale(c->size, m), {0, 0});  // a colour glyph's image
             }
         }
     }
@@ -602,8 +606,7 @@ void CpuRenderer::prepare_effects(const DisplayList& list, const mrender::raster
         if (pop >= all.size()) break;  // unbalanced: drawn as an ordinary layer
         const EffectInfo* info = effects().info(push->effect);
         std::vector<float>& params = d.effect_params;
-        params.assign(push->params.begin(), push->params.end());
-        if (info) for (std::size_t k = params.size(); k < info->params.size(); ++k) params.push_back(info->params[k].value);
+        effects().params(push->effect, push->params, params);
         if (info && info->identity && info->identity(params)) continue;
         if (!info || !info->cpu) {
             ++report.effects_skipped;
@@ -625,6 +628,7 @@ void CpuRenderer::prepare_effects(const DisplayList& list, const mrender::raster
             if(!measured){++report.effects_skipped;continue;}
             layer=measured->area;
         }
+        layer = effect_area(layer);
         const Rect screen{-viewport_reach, -viewport_reach, static_cast<float>(target.width()) + 2 * viewport_reach, static_cast<float>(target.height()) + 2 * viewport_reach};
         const Rect wanted = Rect{layer.x - reach, layer.y - reach, layer.width + 2 * reach, layer.height + 2 * reach}.intersection(screen);
         if (d.effect_count == d.effect_layers.size()) d.effect_layers.emplace_back();
@@ -853,12 +857,12 @@ void CpuRenderer::draw(Scratch& sc, const DisplayList& list, mrender::raster::Su
                             }
                         } else {
                             mrender::raster::PathData outline = res.glyphs->outline(c.font, g.id);
-                            if (!outline.verbs.empty()) {
+                            if (!outline.verbs.empty() && !coloured(*res.glyphs, c.font, g.id)) {
                                 canvas.fill_path(outline, mrender::raster::FillRule::nonzero, paint, pl.outline);
                             } else {
                                 // A colour glyph (emoji) has an image, not an outline: drawn at
                                 // device size, then under the glyph's transform.
-                                const float s = mm.max_scale();
+                                const float s = image_scale(c.size, mm);
                                 GlyphMask gm = res.glyphs->mask(c.font, g.id, c.size * s, {0, 0});
                                 if (gm.color) {
                                     const auto& b = gm.color_bounds;

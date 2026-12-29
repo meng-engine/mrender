@@ -9,12 +9,26 @@ import std;
 import mlibs.geom;
 import mrender.raster;
 import mrender.display;
+import :resources;
 
 namespace mrender {
 
 // Where a glyph's mask is asked for and placed: one function for the bands
 // and for the pass that resolves their glyphs first, so both ask the same.
 inline bool simple_glyphs(const Affine& m) noexcept { return m.b == 0 && m.c == 0 && m.a == m.d && m.a > 0; }
+
+// The largest picture made of a glyph, in pixels an em. Past it a glyph is filled from its outline (a mask would hold
+// its inside, pixel by pixel, for nothing), and a glyph with colours of its own is drawn from an image of this size.
+inline constexpr float largest_glyph = 2048;
+
+// Whether a glyph has colours of its own: its layers' image, whatever outline it has besides.
+inline bool coloured(GlyphSource& glyphs, FontRef font, std::uint32_t glyph) { return glyphs.mask(font, glyph, 16, {0, 0}).color != nullptr; }
+
+// The scale such an image is made at where the list's transform is `m`.
+inline float image_scale(float size, const Affine& m) noexcept {
+    const float scale = m.max_scale();
+    return size > 0 && size * scale > largest_glyph ? largest_glyph / size : scale;
+}
 
 struct MaskCall {
     float ix, iy;
@@ -30,7 +44,8 @@ inline MaskCall mask_call(Point pen, float size, const Affine& m) noexcept {
 
 // How glyph i of a command is drawn under the list's transform m (D-68):
 // through the glyph cache's masks at an exact pixel placement when nothing
-// but a translation applies (the glyph's own style may move it), else as an
+// but a translation applies (the glyph's own style may move it) and it is not
+// larger than masks are made, else as an
 // outline (or, for a colour glyph, its image) under `outline`.
 struct Placed {
     bool              mask = true;
@@ -46,13 +61,21 @@ inline Placed place(const DrawGlyphs& c, std::size_t i, const Affine& m) noexcep
     if (!c.styles.empty() && !c.styles[i].plain()) p.style = &c.styles[i];
     if (!p.style || p.style->translation_only()) {
         if (p.style) p.pen = {p.pen.x + p.style->transform.e, p.pen.y + p.style->transform.f};
-        p.mask = simple_glyphs(m);
+        p.mask = simple_glyphs(m) && c.size * m.a <= largest_glyph;
         p.outline = m * Affine::translate(p.pen.x, p.pen.y) * Affine::scale(c.size, c.size);
         return p;
     }
     p.mask = false;
     p.outline = m * Affine::translate(p.pen.x, p.pen.y) * p.style->transform * Affine::scale(c.size, c.size);
     return p;
+}
+
+// A layer's area as its effect is given it: no edge so far out that single precision cannot tell its pixels apart.
+inline Rect effect_area(const Rect& layer) noexcept {
+    constexpr float furthest = 1 << 22;
+    if (std::abs(layer.x) <= furthest && std::abs(layer.y) <= furthest && std::abs(layer.right()) <= furthest && std::abs(layer.bottom()) <= furthest) return layer;
+    const auto held = [&](float edge) { return edge == edge ? std::clamp(edge, -furthest, furthest) : 0.0f; };
+    return Rect::ltrb(held(layer.x), held(layer.y), held(layer.right()), held(layer.bottom()));
 }
 
 }  // namespace mrender

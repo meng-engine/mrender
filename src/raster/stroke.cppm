@@ -24,7 +24,8 @@ struct Stroke {
     Join                   join = Join::miter;
     float                  miter_limit = 4;
     // on, off, on, off … in path units; odd lists repeat twice per cycle.
-    // Empty/all-zero or negative/nonfinite patterns use a solid stroke.
+    // Empty/all-zero or negative/nonfinite patterns use a solid stroke; so
+    // does a line where its coordinates can no longer place a dash.
     std::span<const float> dashes;
     float                  dash_offset = 0; // nonfinite: zero; finite offsets wrap through the complete cycle
     // The part of each contour drawn, as fractions of its length: from
@@ -49,12 +50,17 @@ struct StrokeScratch {
 
 // Appends the stroke outline of `path` (transformed by `m`) to `out`. The
 // width is in path units: a scaled transform scales it. Without `scratch`:
-// one of its own for this call.
+// one of its own for this call. With `view`, the pixels it is made for, the
+// dashes of a very long line are made only where they show. Give the whole
+// picture, not the part being drawn: how fine such dashes are made depends on
+// how many are in view.
 void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out);
-void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out, StrokeScratch& scratch);
+void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out, StrokeScratch& scratch,
+                    const std::optional<PixelRect>& view = std::nullopt);
 
 // The coverage of a stroked path, as Canvas::stroke_path composites it (the
-// outline filled nonzero), cut to `clip`.
-void stroke_coverage(PathData path, const Stroke& stroke, const Affine& m, PixelRect clip, Coverage& out);
+// outline filled nonzero), cut to `clip`. `view`: as above (none: `clip`).
+void stroke_coverage(PathData path, const Stroke& stroke, const Affine& m, PixelRect clip, Coverage& out,
+                     const std::optional<PixelRect>& view = std::nullopt);
 
 }  // namespace mrender::raster

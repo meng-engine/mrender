@@ -110,7 +110,7 @@ struct EffectFrame {
 struct EffectGpu {
     EffectPass             pass = EffectPass::none;
     const mlibs::rhi::ShaderDesc* fragment = nullptr;  // pass pixel
-    void (*derive)(std::span<const float> params, float scale, mlibs::geom::Rect layer, EffectFrame& out) = nullptr;
+    void (*derive)(std::span<const float> params, float scale, mlibs::geom::Rect layer, mlibs::geom::Size surface, EffectFrame& out) = nullptr;
     // pass pixel: the aux texture's values, one a row (r32_float), when set.
     void (*rows)(std::span<const float> params, float scale, std::span<float> out) = nullptr;
 };
@@ -199,6 +199,10 @@ public:
 
     // The parameters in order, from values by name (defaults for the rest).
     [[nodiscard]] std::vector<float> params(EffectRef ref, std::span<const std::pair<std::string_view, float>> values) const;
+    // The parameters a display list gives, in order, as they are drawn with: each held to its range, and the default
+    // where none (or no number) is given. A list may come from another program; what an effect takes is bounded by what
+    // it declares.
+    void params(EffectRef ref, std::span<const float> given, std::vector<float>& out) const;
     // The reach in logical pixels for these parameters.
     [[nodiscard]] float reach(EffectRef ref, std::span<const float> params) const;
     // Output reach, falling back to capture reach when not declared. Unknown

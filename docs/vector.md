@@ -11,6 +11,13 @@ Paths, paints, gradients, strokes, clips, transforms, layers with blend modes an
 - Hashes encode numbers little-endian, so 64-bit and Wasm32 consumers agree.
 - Path views, verbs and fill rules are `mlibs.geom`'s.
 
+### A list for another process, or another machine
+
+- **Its bytes** (`encode`, `decode`): every kind of command, read back exactly. `decode` takes them from anybody: the enumerations, the numbers, the paths, how deep things nest and how much there is (`WireLimits`) are checked, and what is not a list that can be drawn is refused with why. [wire_test](../tests/vector/wire_test.cpp).
+- **What is other in it** (`difference`, `PictureSender`, `PictureReceiver`): a picture is told against the newest that the other side has said it has. A picture lost costs nothing later: the next that arrives is shown at once, and nothing is sent again. A page of 175 KB that scrolls by a line is 44 bytes, a row of it chosen 164, some words changed 221. [difference_test](../tests/vector/difference_test.cpp).
+- **What it refers to** (`uses`): images, fonts and effects, so that they can be sent first.
+- **Drawn whatever arrived.** The renderer's cost is bounded by the view and the list's length, not by the numbers in it: dashes and blurs as [raster](../src/raster/README.md) says; effect parameters are held to their declared range; a glyph over 2048 pixels an em is filled from its outline, and one with colours of its own is an image of that size, drawn larger. The test damages the bytes of two lists 20,000 times and draws every one that is taken; the contract's suite does so with each of its scenes on the device (`render.vector.whatever-arrives`).
+
 ## The CPU renderer
 
 It renders through `mrender.raster`, byte for byte the same on every platform, records which node drew each pixel, and reports what a CPU cannot draw (effects without a CPU path, external textures).

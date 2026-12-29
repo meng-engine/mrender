@@ -1110,6 +1110,51 @@ void add(Cases& suite) {
         });
     }
 
+    add_case(suite, "render.vector.whatever-arrives", mlibs::cts::Level::tolerance, [](Bench& bench) {  // every scene's bytes damaged: what is still read as a list is drawn, by either renderer, and the device draws the scenes after it as before
+        rhi::Device* device = &bench.device;
+        auto gpu = render::GpuRenderer::create(*device);
+        check(gpu.has_value(), gpu ? "" : gpu.error().message);
+        if (!gpu) return;
+        auto target = device->create(rhi::TextureDesc{rhi::Format::rgba8_unorm, W, H, rhi::TextureUsage::color_target | rhi::TextureUsage::sampled, "test.target"});
+        check(target.has_value());
+        if (!target) return;
+        Rig rig{*device, std::move(*gpu), {}, *target, {}, {}, {}};
+        std::minstd_rand random{7};
+        std::size_t drawn = 0, refused = 0;
+        for (const Case& scene : cases()) {
+            render::DisplayList list;
+            scene.build(list, rig);
+            const std::string whole = render::encode(list);
+            for (int turn = 0; turn < 12; ++turn) {
+                std::string bytes = whole;
+                for (int change = 1 + static_cast<int>(random() % 3); change > 0; --change) {
+                    const auto place = random() % bytes.size();
+                    if (random() % 2) bytes[place] = static_cast<char>(random());
+                    else for (std::size_t index = place; index < std::min<std::size_t>(place + 4, bytes.size()); ++index) bytes[index] = static_cast<char>(random());
+                }
+                render::DisplayList into;
+                if (!render::decode(bytes, into)) {
+                    ++refused;
+                    continue;
+                }
+                ++drawn;
+                // What a list asks of a device beyond what it can is said, and nothing is drawn.
+                const auto report = rig.gpu.render(into, *target, {&rig.images, &rig.glyphs}, {.scale = 1});
+                check(report.has_value() || !report.error().message.empty());
+                raster::Surface surface(W, H);
+                (void)rig.cpu.render(into, surface, {&rig.images, &rig.glyphs}, {.scale = 1});
+            }
+        }
+        check(drawn > 100 && refused > 100, std::format("{} drawn, {} refused", drawn, refused));
+        for (const Case& scene : cases()) {
+            render::DisplayList list;
+            scene.build(list, rig);
+            const std::string problem = rig.compare(list, scene.name, scene.tolerance);
+            check(problem.empty(), problem);
+        }
+        device->destroy(*target);
+    });
+
     add_case(suite, "render.vector.image-update", mlibs::cts::Level::tolerance, [](Bench& bench) {  // an image updated in place (D-132): the same pixels as the CPU every frame, and only the changed rectangles uploaded
         rhi::Device* device = &bench.device;
         auto gpu = render::GpuRenderer::create(*device);
