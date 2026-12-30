@@ -1106,6 +1106,14 @@ Result<void> claim(Device& device, std::uint32_t window, bool vsync) {
     return static_cast<SdlDevice&>(device).claim(sdl_window, vsync);
 }
 
+void release(Device& device) {
+    {
+        std::scoped_lock lock(made_mutex);
+        if (!std::ranges::contains(made_devices, static_cast<const Device*>(&device))) return;
+    }
+    static_cast<SdlDevice&>(device).release_window();
+}
+
 Ending::Ending(Ending&& other) noexcept : ended_(std::move(other.ended_)), left_(other.left_), video_held_(std::exchange(other.video_held_, false)) {}
 
 Ending& Ending::operator=(Ending&& other) noexcept {

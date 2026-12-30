@@ -97,6 +97,11 @@ private:
 // A window (SDL_GetWindowID) claimed for a device this module made (`create` or `create_async`), its swapchain
 // waiting for the display or not: what Options::window does at creation, later.
 [[nodiscard]] Result<void> claim(Device& device, std::uint32_t window, bool vsync = true);
+// The window a device claimed let go, its swapchain with it, the device and what was made on it kept: while a window is
+// being resized its own framebuffer shows it better than a swapchain made anew at every size (tens to hundreds of ms
+// under X11 with NVIDIA), and it is claimed again (`claim`) once it rests. Nothing is shown by `present` meanwhile.
+// On the window's thread; nothing where the device has no window.
+void release(Device& device);
 
 // A device being ended (`end_async`): what was made on it destroyed and the device after it, on a thread of its own —
 // the driver's teardown holds a thread for tens to hundreds of ms (NVIDIA under X11: 43–225) — while the caller goes on.
