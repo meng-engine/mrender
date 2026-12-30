@@ -2,6 +2,7 @@
 module mrender.vector.api;
 
 import std;
+import mlibs.geom;
 
 namespace mrender {
 
@@ -99,15 +100,22 @@ struct Held {
     std::deque<std::vector<ReferenceWeight>>      lineages;
     std::deque<Material>                          materials;
     std::deque<PartFrame>                         frames;
-    void clear() { *this = Held{}; }
+    // (A deque keeps its room when it is cleared, and makes it anew when it is another's.)
+    void clear() {
+        const auto each = [](auto&... all) { ((all.empty() ? void() : all.clear()), ...); };
+        each(texts, verbs, points, stops, floats, glyphs, styles, shapes, mixes, lineages, materials, frames);
+    }
 };
 
+// What is not a value of its kind — a word that names no choice, a number that is none, a path whose points are not its
+// verbs' — fails as what is cut short does: nothing beyond here meets it.
 struct Reader {
     std::string_view bytes;
     std::size_t      at = 0;
-    bool             failed = false;
+    bool             failed = false, wrong = false;  // wrong: it is all there, and is not what it says
     Held&            held;
     const Remap&     remap;
+    void refuse() { failed = wrong = true; }
     std::uint32_t font_id() { const auto id = get<std::uint32_t>(); return remap.font && id ? remap.font(id) : id; }
     std::uint32_t image_id() { const auto id = get<std::uint32_t>(); return remap.image && id ? remap.image(id) : id; }
 
@@ -118,16 +126,26 @@ struct Reader {
         }
         return true;
     }
+    // One of the choices up to `last`.
     template <class T>
-        requires std::is_arithmetic_v<T> || std::is_enum_v<T>
+        requires std::is_enum_v<T>
+    T get(T last) {
+        const auto word = get<std::underlying_type_t<T>>();
+        if (word > static_cast<std::underlying_type_t<T>>(last)) refuse();
+        return failed ? T{} : static_cast<T>(word);
+    }
+    template <class T>
+        requires std::is_arithmetic_v<T>
     T get() {
-        if constexpr (std::is_enum_v<T>) {
-            return static_cast<T>(get<std::underlying_type_t<T>>());
-        } else if constexpr (std::is_same_v<T, bool>) {
-            return get<std::uint8_t>() != 0;
+        if constexpr (std::is_same_v<T, bool>) {
+            const auto word = get<std::uint8_t>();
+            if (word > 1) refuse();
+            return word == 1;
         } else if constexpr (std::is_floating_point_v<T>) {
             using Bits = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
-            return std::bit_cast<T>(get<Bits>());
+            const T number = std::bit_cast<T>(get<Bits>());
+            if (!std::isfinite(number)) refuse();
+            return failed ? T{} : number;
         } else {
             using Unsigned = std::make_unsigned_t<T>;
             if (!need(sizeof(T))) return T{};
@@ -174,10 +192,12 @@ struct Reader {
     }
     PathView path() {
         auto& verbs = held.verbs.emplace_back(count());
-        for (PathVerb& verb : verbs) verb = get<PathVerb>();
+        for (PathVerb& verb : verbs) verb = get(PathVerb::close);
         auto& points = held.points.emplace_back(count(8));
         for (Point& p : points) p = point();
-        return {verbs, points};
+        const PathView path{verbs, points};
+        if (!failed && !mlibs::geom::inspect_path(path, {verbs.size(), points.size(), verbs.size()})) refuse();
+        return path;
     }
     Material material() {
         Material out;
@@ -186,31 +206,35 @@ struct Reader {
         out.rim_strength = get<float>(); out.rim_width = get<float>(); out.key = color();
         return out;
     }
-    Paint paint() {
+    // `leaf`: a term of a mix, which is no mix itself.
+    Paint paint(bool leaf = false) {
         Paint out;
-        out.kind = get<Paint::Kind>();
+        out.kind = get(Paint::Kind::mix);
         out.color = color();
-        out.gradient.kind = get<GradientKind>(); out.gradient.start = point(); out.gradient.end = point();
-        out.gradient.radius = get<float>(); out.gradient.spread = get<Spread>();
+        out.gradient.kind = get(GradientKind::conic); out.gradient.start = point(); out.gradient.end = point();
+        out.gradient.radius = get<float>(); out.gradient.spread = get(Spread::reflect);
         auto& stops = held.stops.emplace_back(count(20));
         for (GradientStop& stop : stops) { stop.offset = get<float>(); stop.color = color(); }
         out.gradient.stops = stops;
         out.image.id = image_id();
         out.image_transform = affine();
-        out.sampling = get<Sampling>();
+        out.sampling = get(Sampling::linear);
         if (get<bool>()) out.material = &held.materials.emplace_back(material());
-        auto& mix = held.mixes.emplace_back(count(5));
+        const std::size_t terms = count(5);
+        if (terms > 0 && (leaf || terms > max_paint_mix_terms || out.kind != Paint::Kind::mix)) refuse();
+        auto& mix = held.mixes.emplace_back(failed ? 0 : terms);
         for (WeightedPaint& term : mix) {
             term.weight = get<float>();
-            term.paint = paint();
+            term.paint = paint(true);
         }
         out.mix = std::span<const WeightedPaint>(mix);
         out.mix_opacity = get<float>();
+        if (!failed && terms > 0 && !validate_paint_mix(out)) refuse();
         return out;
     }
     StrokeStyle stroke() {
         StrokeStyle out;
-        out.width = get<float>(); out.cap = get<LineCap>(); out.join = get<LineJoin>(); out.miter_limit = get<float>();
+        out.width = get<float>(); out.cap = get(LineCap::square); out.join = get(LineJoin::bevel); out.miter_limit = get<float>();
         auto& dashes = held.floats.emplace_back(count(4));
         for (float& dash : dashes) dash = get<float>();
         out.dashes = dashes;
@@ -220,7 +244,7 @@ struct Reader {
     const PartFrame* frame() {
         PartFrame out;
         out.owner = get<std::uint32_t>(); out.role = text(); out.id = text(); out.allocation = rect(); out.anchor = point();
-        out.kind = get<PartKind>();
+        out.kind = get(PartKind::box);
         auto& lineage = held.lineages.emplace_back(count(12));
         for (ReferenceWeight& weight : lineage) {
             weight.key = text();
@@ -294,17 +318,17 @@ std::optional<Command> get_command(Reader& in, std::size_t index) {
         if (index != Index) return get_command<Index + 1>(in, index);
         using T = std::variant_alternative_t<Index, Command>;
         T c{};
-        if constexpr (std::same_as<T, FillRect>) { c.rect = in.rect(); c.paint = in.paint(); c.align = in.get<PixelAlign>(); }
+        if constexpr (std::same_as<T, FillRect>) { c.rect = in.rect(); c.paint = in.paint(); c.align = in.get(PixelAlign::device); }
         else if constexpr (std::same_as<T, FillRoundRect>) { c.rect = in.rect(); c.radii = in.radii(); c.paint = in.paint(); }
-        else if constexpr (std::same_as<T, StrokeRoundRect>) { c.rect = in.rect(); c.radii = in.radii(); c.width = in.get<float>(); c.paint = in.paint(); c.align = in.get<PixelAlign>(); }
+        else if constexpr (std::same_as<T, StrokeRoundRect>) { c.rect = in.rect(); c.radii = in.radii(); c.width = in.get<float>(); c.paint = in.paint(); c.align = in.get(PixelAlign::device); }
         else if constexpr (std::same_as<T, BoxShadow>) {
             c.rect = in.rect(); c.radii = in.radii(); c.offset = in.point(); c.blur = in.get<float>(); c.spread = in.get<float>();
             c.color = in.color(); c.inset = in.get<bool>();
         }
-        else if constexpr (std::same_as<T, FillPath>) { c.path = in.path(); c.rule = in.get<FillRule>(); c.paint = in.paint(); }
+        else if constexpr (std::same_as<T, FillPath>) { c.path = in.path(); c.rule = in.get(FillRule::even_odd); c.paint = in.paint(); }
         else if constexpr (std::same_as<T, StrokePath>) { c.path = in.path(); c.style = in.stroke(); c.paint = in.paint(); }
         else if constexpr (std::same_as<T, DrawImage>) {
-            c.image.id = in.image_id(); c.source = in.rect(); c.dest = in.rect(); c.sampling = in.get<Sampling>(); c.opacity = in.get<float>();
+            c.image.id = in.image_id(); c.source = in.rect(); c.dest = in.rect(); c.sampling = in.get(Sampling::linear); c.opacity = in.get<float>();
         }
         else if constexpr (std::same_as<T, DrawGlyphs>) {
             c.font.id = in.font_id(); c.size = in.get<float>(); c.origin = in.point();
@@ -317,13 +341,14 @@ std::optional<Command> get_command(Reader& in, std::size_t index) {
             c.paint = in.paint();
             auto& styles = in.held.styles.emplace_back(in.count(44));
             for (GlyphStyle& style : styles) { style.transform = in.affine(); style.opacity = in.get<float>(); style.tint = in.color(); }
+            if (!styles.empty() && styles.size() != glyphs.size()) in.refuse();  // one a glyph, or none
             c.styles = styles;
         }
         else if constexpr (std::same_as<T, PushClipRect>) { c.rect = in.rect(); c.radii = in.radii(); }
-        else if constexpr (std::same_as<T, PushClipPath>) { c.path = in.path(); c.rule = in.get<FillRule>(); }
+        else if constexpr (std::same_as<T, PushClipPath>) { c.path = in.path(); c.rule = in.get(FillRule::even_odd); }
         else if constexpr (std::same_as<T, PushTransform>) { c.transform = in.affine(); }
         else if constexpr (std::same_as<T, PushLayer>) {
-            c.opacity = in.get<float>(); c.blend = in.get<BlendMode>(); c.effect.id = in.get<std::uint32_t>();
+            c.opacity = in.get<float>(); c.blend = in.get(BlendMode::erase); c.effect.id = in.get<std::uint32_t>();
             auto& params = in.held.floats.emplace_back(in.count(4));
             for (float& param : params) param = in.get<float>();
             c.params = params;
@@ -331,13 +356,13 @@ std::optional<Command> get_command(Reader& in, std::size_t index) {
             auto& shapes = in.held.shapes.emplace_back(in.count(36));
             for (EffectShape& shape : shapes) { shape.rect = in.rect(); shape.radii = in.radii(); }
             c.shapes = shapes;
-            c.bounds_mode = in.get<LayerBoundsMode>();
+            c.bounds_mode = in.get(LayerBoundsMode::content);
         }
         else if constexpr (std::same_as<T, ExternalTexture>) {
-            c.texture = in.get<std::uint64_t>(); c.dest = in.rect(); c.opacity = in.get<float>(); c.sampling = in.get<Sampling>();
+            c.texture = in.get<std::uint64_t>(); c.dest = in.rect(); c.opacity = in.get<float>(); c.sampling = in.get(Sampling::linear);
         }
         else if constexpr (std::same_as<T, BeginNode>) { c.node = in.get<std::uint32_t>(); }
-        else if constexpr (std::same_as<T, PushMatte>) { c.mode = in.get<MatteMode>(); }
+        else if constexpr (std::same_as<T, PushMatte>) { c.mode = in.get(MatteMode::luminance_inverted); }
         else if constexpr (std::same_as<T, NodeFrame>) {
             c.node = in.get<std::uint32_t>(); c.rect = in.rect(); c.opacity = in.get<float>(); c.placement = in.rect(); c.constraint = in.size();
             c.visual = in.affine();
@@ -360,26 +385,53 @@ std::string encode(const DisplayList& list) {
     return std::move(out.bytes);
 }
 
-std::expected<void, std::string> decode(std::string_view bytes, DisplayList& into, const Remap& remap) {
+void encode(const DisplayList& list, Encoded& into) {
+    Writer out{std::move(into.bytes)};
+    out.bytes.clear(), into.at.clear();
+    out.bytes.append(magic);
+    out.put(version);
+    out.count(list.size());
+    for (const Command& command : list.commands()) {
+        into.at.push_back(static_cast<std::uint32_t>(out.bytes.size()));
+        put_command(out, command);
+    }
+    into.at.push_back(static_cast<std::uint32_t>(out.bytes.size()));
+    into.bytes = std::move(out.bytes);
+}
+
+std::expected<void, std::string> decode(std::string_view bytes, DisplayList& into, const Remap& remap, const WireLimits& limits) {
+    if (bytes.size() > limits.bytes) return std::unexpected(std::format("{} bytes; a list has {} at most here", bytes.size(), limits.bytes));
     if (!bytes.starts_with(magic)) return std::unexpected(std::string("not a display list (no `xrdl`)"));
     Held held;
-    Reader in{bytes, magic.size(), false, held, remap};
+    Reader in{.bytes = bytes, .at = magic.size(), .held = held, .remap = remap};
     if (const auto written = in.get<std::uint32_t>(); written != version)
         return std::unexpected(std::format("a display list of version {} (this reads {})", written, version));
     const std::size_t count = in.count();
+    if (count > limits.commands) return std::unexpected(std::format("{} commands; a list has {} at most here", count, limits.commands));
     // Read whole first: a damaged list appends nothing.
-    std::vector<Command> commands;
-    commands.reserve(count);
+    DisplayList list;
+    std::size_t nested = 0;
     for (std::size_t index = 0; index < count && !in.failed; ++index) {
         const auto tag = in.get<std::uint8_t>();
         auto command = get_command(in, tag);
         if (!command) return std::unexpected(std::format("command {}: no kind {}", index, tag));
         if (in.failed) break;
-        commands.push_back(std::move(*command));
+        std::visit(
+            [&]<class T>(const T&) {
+                if constexpr (std::same_as<T, PushClipRect> || std::same_as<T, PushClipPath> || std::same_as<T, PushTransform> || std::same_as<T, PushLayer> || std::same_as<T, PushMatte>) ++nested;
+                else if constexpr (std::same_as<T, PopClip> || std::same_as<T, PopTransform> || std::same_as<T, PopLayer> || std::same_as<T, PopMatte>) nested -= nested > 0;
+            },
+            *command);
+        if (nested > limits.nested) return std::unexpected(std::format("command {}: {} within one another; a list has {} at most here", index, nested, limits.nested));
+        list.append_command(*command);
+        held.clear();
     }
+    if (in.wrong) return std::unexpected(std::format("what ends at byte {} of {} is not of its kind", in.at, bytes.size()));
     if (in.failed) return std::unexpected(std::format("cut short at byte {} of {}", in.at, bytes.size()));
     if (in.at != bytes.size()) return std::unexpected(std::format("{} bytes left after the last command", bytes.size() - in.at));
-    for (const Command& command : commands) into.append_command(command);
+    if (!list.balanced()) return std::unexpected(std::string("what is begun in it is not ended, or what is ended was not begun"));
+    if (into.empty()) into = std::move(list);
+    else into.append(list);
     return {};
 }
 

@@ -13,7 +13,7 @@ stroking and compositing, without a second path encoding or geometry converter.
 - **Paints**: solid colours, linear / radial / conic gradients (pad, repeat, reflect) through premultiplied lookup tables (256 entries; the colour at t between the two about it by a weight in 1/65536, so a steep ramp stretched over many pixels has no steps — a ramp of gentle steps, no entry more than a level from the next, is the nearer entry's by the same rule and is read once a pixel; two stops at one offset stay an edge, where they were put — `Shader::ramp_colour`, `hard`); a radial gradient off its centre is a two-point conical one from its focal point (radius 0) to its circle, a focal point on or outside the circle moved just inside (`focal_inside`); a padded gradient lays its first stop before its start, also where several stops meet at 0 (as SVG and CSS do; `Shader::before`), bilinear or nearest image patterns; an image as a mask (`Paint::Kind::image_mask`: its alpha as coverage of the paint's colour). An image paint can be **lit** by a `Material` (`Paint::material`): a normal map sampled where the colour is, turned by the orthogonal part of the paint's transform (`orthogonal_part`: rotation, and mirror), shaded by a light in device space — lambert cut into soft-edged cel bands toward a shadow colour, a rim where the normal grazes toward the light — in IEEE single precision without contraction (`Shader::lit`, `material_setup`; the GPU renderer shades with the same constants). Without a material an image fill takes the same path as before.
 - **Strokes**: width, butt / round / square caps, miter / round / bevel joins with miter limit, dashes, trims (the drawn part of each contour by fractions of its length: start, end and an offset that wraps a closed contour; before dashing, `trim_test`) — as positively oriented polygons whose non-zero union has no seams.
 - **Material mixtures**: caller-owned `MixShader` reuses the existing leaf shaders and combines their premultiplied colours before the canvas applies shape coverage once. Reused gradient setup builds its lookup table without a temporary stop vector; unordered stops and duplicate hard stops preserve the original shading semantics.
-- **Compositing**: premultiplied 8-bit source-over with exact /255 rounding — on x86-64 eight pixels at a time (AVX2, the last few through a mask; a row's piece of coverage read whole), the scalar loop the reference, the same bytes; layers with opacity and the 14 W3C blend modes; scissor and mask clips; CSS box shadows (outset and inset) blurred by the W3C three-box approximation.
+- **Compositing**: premultiplied 8-bit source-over with exact /255 rounding — on x86-64 eight pixels at a time (AVX2, the last few through a mask; a row's piece of coverage read whole), the scalar loop the reference, the same bytes; layers with opacity and the 14 W3C blend modes; scissor and mask clips; CSS box shadows (outset and inset) blurred by the W3C three-box approximation. A blur whose standard deviation is over 128 pixels is made in a picture of half the size, a quarter, …, and laid out again between its pixels' middles: at most two levels from the blur at full size where the one takes over from the other, and a cost that follows the view, not the blur (`raster_test`).
 - **Provenance**: an optional object-id buffer records which node drew each pixel.
 - **Bands of rows are exact.** Every crossing of a row boundary is computed from the edge's own endpoints and rows outside the clip are skipped, not cut, so `Canvas::restrict_rows(top, bottom)` draws those rows byte-for-byte as drawing the whole surface does. Damage-region rendering stands on this.
 - **Reused storage**: rasteriser cells, scratch paths and coverage, a stroke's outline in the making (`StrokeScratch`), a shadow's shapes and blur (`ShadowScratch`), layer surfaces and clip masks retain their capacity across `reset`: a frame drawn again allocates nothing (mrender.vector's `cpu_frame_alloc_test` counts every kind of command, whole, in bands and by damage).
@@ -27,6 +27,18 @@ dashing as a whole in this low-level API; empty/all-zero lists also retain
 the solid stroke. A nonfinite offset uses phase zero. Finite offsets use the
 shared exact remainder, including extreme magnitudes. `dash_test` compares
 actual coverage with an explicitly doubled list and checks invalid inputs
-that previously trapped a frame. This does not claim dashed morph phase
-continuity under contour start/winding alignment, complete zero-length cap
-semantics, or a bounded tessellation budget for arbitrarily tiny dash lengths.
+that previously trapped a frame.
+
+A stroke of more than 2^14 dashes has them made only where they are seen
+(`FarDashes`): each is found from its number, in double precision, rather
+than reached by adding up the ones before it. Dashes shorter than an eighth
+of a pixel are drawn several cycles in one, which covers the same share of
+every pixel; where a position along the line can no longer be told to a
+64th of a pixel (coordinates past about 10^12), the line is solid. Which of
+the two ways is taken depends on the line alone, never on the view. A stroke
+has at most 2^20 points of dashes in a picture (coarser ones, up to a pixel,
+where they would be more; past that it is solid), counted for the whole
+picture, so a band of rows is as it is in the whole.
+
+Not claimed: a dashed morph's continuity of phase under contour start and
+winding alignment, and complete zero-length cap semantics.

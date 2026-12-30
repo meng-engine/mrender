@@ -4,6 +4,7 @@ import std;
 import mlibs.hash;
 import mlibs.geom;
 import :effects;
+import :shared;
 
 namespace mrender {
 
@@ -74,7 +75,7 @@ std::optional<Rect> device_bounds(const Command& command, const Affine& m, Glyph
                 return grow(mapped(m, c.dest), aa);
             } else if constexpr (std::same_as<T, DrawGlyphs>) {
                 if (c.glyphs.empty()) return std::nullopt;
-                const bool simple = m.b == 0 && m.c == 0 && m.a == m.d && m.a > 0;
+                const bool simple = simple_glyphs(m);
                 if (!c.styles.empty()) {
                     // Styled glyphs (D-68): each glyph's generous em box, moved by its
                     // style about its origin, then by the list's transform.
@@ -90,7 +91,7 @@ std::optional<Rect> device_bounds(const Command& command, const Affine& m, Glyph
                     if (box.empty()) return std::nullopt;
                     return grow(box, aa);
                 }
-                if (glyphs && simple) {
+                if (glyphs && simple && c.size * m.a <= largest_glyph) {
                     // Exactly where the renderer places each glyph's mask.
                     Rect box;
                     for (const Glyph& g : c.glyphs) {
@@ -230,9 +231,7 @@ void DamageTracker::build(const DisplayList& list, float scale, std::int32_t wid
             // An effect may move pixels up to its reach outside the layer (D-68):
             // all of that is the node's own drawing.
             std::vector<float>& params = params_;
-            params.assign(layer->params.begin(), layer->params.end());
-            if (const EffectInfo* info = effects().info(layer->effect))
-                for (std::size_t k = params.size(); k < info->params.size(); ++k) params.push_back(info->params[k].value);
+            effects().params(layer->effect, layer->params, params);
             const float reach = effects().reach(layer->effect, params) * scale + 2;
             Rect generated=grow(mapped(m, layer->bounds),reach);
             if(layer->bounds_mode==LayerBoundsMode::content) {

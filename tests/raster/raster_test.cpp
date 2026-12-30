@@ -433,6 +433,46 @@ static UTest cases{"raster", [] {
         expect(eq(int(surf.at(10, 40).a), 0));
     };
 
+    "a shadow blurred however wide: as before where that changes hands, whole or in bands, and soon"_test = [] {
+        using mlibs::geom::Affine;
+        const auto shadow = [](float blur, bool inset, const Affine& map, raster::PixelRect seen, float by = 1) {
+            raster::Coverage out;
+            raster::Polygons polygons;
+            raster::Rasterizer rasterizer;
+            raster::box_shadow_coverage({60 * by, 50 * by, 200 * by, 160 * by}, mlibs::geom::CornerRadii::all(20 * by), {8 * by, 12 * by}, blur, 4 * by, inset, map, seen, out, polygons, rasterizer);
+            return out;
+        };
+        const auto at = [](const raster::Coverage& coverage, int x, int y) {
+            const auto& box = coverage.bounds;
+            return x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height ? 0 : static_cast<int>(coverage.at(x, y));
+        };
+        const raster::PixelRect whole{0, 0, 400, 320};
+        const auto apart = [&](const raster::Coverage& one, const raster::Coverage& other, raster::PixelRect in) {
+            int most = 0;
+            for (int y = in.y; y < in.y + in.height; ++y)
+                for (int x = in.x; x < in.x + in.width; ++x) most = std::max(most, std::abs(at(one, x, y) - at(other, x, y)));
+            return most;
+        };
+        for (const bool inset : {false, true}) {
+            // Two blurs a hair apart, the one made at the picture's size and the other at half of it.
+            const auto before = shadow(255.9f, inset, {}, whole), after = shadow(256.2f, inset, {}, whole);
+            expect(apart(before, after, whole) <= 2) << inset << apart(before, after, whole);
+            for (const float blur : {40.0f, 256.2f, 900.0f}) {
+                const auto all = shadow(blur, inset, {}, whole);
+                for (const raster::PixelRect band : {raster::PixelRect{0, 0, 400, 101}, raster::PixelRect{0, 101, 400, 77}, raster::PixelRect{33, 178, 367, 142}})
+                    expect(apart(all, shadow(blur, inset, {}, band), band) == 0) << blur;
+            }
+            // Seen three times as large: the shadow of a thing three times as large.
+            const auto scaled = shadow(16, inset, Affine::scale(3, 3), whole), large = shadow(48, inset, {}, whole, 3);
+            expect(apart(scaled, large, whole) <= 1) << inset << apart(scaled, large, whole);
+        }
+        const auto began = std::chrono::steady_clock::now();
+        for (const float blur : {-1.0f, -3e8f, 3e3f, 1e6f, 1e20f, 3e38f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()})
+            for (const float scale : {1e-3f, 1.0f, 1e5f, 1e30f}) (void)shadow(blur, false, Affine::scale(scale, scale), whole), (void)shadow(blur, true, Affine::scale(scale, scale), whole);
+        const auto took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        expect(took < 20) << took;
+    };
+
     "images and object ids"_test = [] {
         std::array<raster::Rgba8, 4> pixels{{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}, {255, 255, 255, 255}}};
         raster::ImageView img{pixels.data(), 2, 2, 2};

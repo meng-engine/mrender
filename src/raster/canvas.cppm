@@ -43,7 +43,7 @@ enum class Matte : std::uint8_t { alpha, alpha_inverted, luminance, luminance_in
 // Canvas has one), so a shadow drawn again allocates nothing.
 struct ShadowScratch {
     PathBuilder                shape, box;
-    Coverage                   blurred, inside, hole;
+    Coverage                   blurred, inside, hole, laid_out;
     std::vector<std::uint32_t> sums, passed;
 };
 
@@ -181,7 +181,8 @@ void blur(Coverage& coverage, float sigma, std::vector<std::uint32_t>& sums, std
 // fills, clips and shadows draw it.
 void rounded_rect_path(PathBuilder& pb, const Rect& r, const CornerRadii& radii);
 
-// The coverage of a CSS box shadow (σ = blur / 2): what Canvas::box_shadow
+// The coverage of a CSS box shadow (σ = blur / 2; past 128 pixels made in a
+// smaller picture and laid out, so its cost follows `scissor` alone): what Canvas::box_shadow
 // composites, for a renderer that composites elsewhere (the GPU). The
 // shadow is cut to `scissor` as a canvas's clip would; `polygons`,
 // `rasterizer` and `scratch` are scratch, so a caller drawing many reuses its

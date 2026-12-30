@@ -1,6 +1,7 @@
 module mrender.raster.api;
 
 import std;
+import mlibs.geom;
 import mlibs.math;
 
 namespace mrender::raster {
@@ -37,9 +38,10 @@ float area2(std::span<const Point> p) {
     return a;
 }
 
-void emit(Polygons& out, std::vector<Point>& poly) {
+// A dot, wound the way every stroke's band is: laid over another line it adds to it, and never takes from it.
+void emit_dot(Polygons& out, std::vector<Point>& poly) {
     if (poly.size() < 3) return;
-    if (area2(poly) < 0) std::ranges::reverse(poly);
+    if (area2(poly) > 0) std::ranges::reverse(poly);
     out.begin();
     out.points.insert(out.points.end(), poly.begin(), poly.end());
     out.closed.back() = true;
@@ -71,8 +73,170 @@ void arc(std::vector<Point>& out, Point c, float h, double a0, double sweep, dou
     }
 }
 
+// A point put at the end of the line being made; one that falls on the last of it adds nothing (a dash too short
+// for its coordinates to tell its ends apart is a dot, not a segment without a direction).
+void continue_line(Lines& lines, Point point) {
+    if (lines.points.back() == point) return;
+    lines.points.push_back(point);
+}
+
+// What a stroke is made for: the part of its own plane that is seen, and how a length there comes out in pixels.
+struct Seen {
+    double left = 0, top = 0, right = 0, bottom = 0;  // in path units, as far out as the stroke reaches
+    Affine to_pixels;
+    std::size_t points_a_dash = 4;  // what one dash's outline is made of
+};
+
+// The part of the segment from `a` along (dx, dy) inside `seen`, as fractions of it; false: none.
+bool seen_part(const Seen& seen, Point a, double dx, double dy, double& first, double& last) {
+    first = 0, last = 1;
+    const auto within = [&](double from, double along, double low, double high) {
+        if (along == 0) return from >= low && from <= high;
+        double enter = (low - from) / along, leave = (high - from) / along;
+        if (enter > leave) std::swap(enter, leave);
+        first = std::max(first, enter), last = std::min(last, leave);
+        return first <= last;
+    };
+    return within(a.x, dx, seen.left, seen.right) && within(a.y, dy, seen.top, seen.bottom);
+}
+
+// Dashes past counting — a line far longer than its pattern, most of it out of sight or far finer than a pixel.
+// They are found where they are, not walked to: `dash` below makes every dash of the whole length, one after another.
+//   - Only the part seen is dashed.
+//   - A pattern finer than `finest` pixels is drawn as many of its cycles as reach that length, in one: the same
+//     share of every pixel. (Coarser where a stroke's dashes would still be too many, up to a pixel.)
+//   - Where a position along the line can no longer be told to a part of a pixel, the line is drawn whole.
+// False: too many even so, and the pattern draws the lines whole.
+class FarDashes {
+public:
+    FarDashes(const Lines& lines, std::span<const float> pattern, std::size_t cycle, double total, double start, const Seen& seen)
+        : lines_(lines), pattern_(pattern), cycle_(cycle), total_(total), start_(start), seen_(seen) {}
+
+    bool into(Lines& out) const {
+        constexpr double most_points = 1 << 20;
+        for (double finest = 1.0 / 8; finest <= 1; finest *= 2) {
+            double dashes = 0;
+            each_segment(finest, [&](const Segment& segment) {
+                dashes += segment.whole ? 1 : ((segment.last - segment.first) / segment.period + 2) * static_cast<double>(cycle_) / 2;
+            });
+            if (dashes * static_cast<double>(seen_.points_a_dash) > most_points) continue;
+            out.clear();
+            bool open = false;  // the last dash reached the end of its segment: the next may carry it on
+            each_segment(finest, [&](const Segment& segment) { cut(segment, open, out); });
+            return true;
+        }
+        return false;
+    }
+
+private:
+    struct Segment {
+        Point from, to;
+        double length = 0;
+        double first = 0, last = 0;  // the part seen, from `from`
+        double before = 0;           // where the segment starts in the pattern, from the line's own start
+        double period = 0, times = 1;  // the pattern's length as drawn, and how many times its own that is
+        bool whole = false;          // drawn without the pattern
+        bool starts = false;         // the first of its line
+    };
+
+    template <class Visit>
+    void each_segment(double finest, Visit&& visit) const {
+        for (std::size_t line = 0; line < lines_.count(); ++line) {
+            const std::span<const Point> points = lines_.polygon(line);
+            if (points.size() < 2) continue;
+            const std::size_t segments = lines_.closed[line] ? points.size() : points.size() - 1;
+            double before = start_;
+            for (std::size_t index = 0; index < segments; ++index) {
+                Segment segment{.from = points[index], .to = points[(index + 1) % points.size()]};
+                const double dx = static_cast<double>(segment.to.x) - segment.from.x, dy = static_cast<double>(segment.to.y) - segment.from.y;
+                segment.length = std::sqrt(dx * dx + dy * dy);
+                segment.before = before;
+                segment.starts = index == 0;
+                before += segment.length;
+                double first = 0, last = 0;
+                if (!(segment.length > 0) || !std::isfinite(segment.length) || !seen_part(seen_, segment.from, dx, dy, first, last)) continue;
+                segment.first = first * segment.length, segment.last = last * segment.length;
+                const Affine& map = seen_.to_pixels;
+                const double across = map.a * dx + map.c * dy, down = map.b * dx + map.d * dy;
+                const double pixels = std::sqrt(across * across + down * down) / segment.length;  // of a unit along it
+                segment.times = std::max(1.0, std::floor(finest / (total_ * pixels)));
+                segment.period = segment.times * total_;
+                // 2^-52 of a position is what it can be told to: here, a sixty-fourth of a pixel and of the pattern.
+                segment.whole = !(before < 0x1p46 * std::min(segment.period, 1 / pixels));
+                visit(segment);
+            }
+        }
+    }
+
+    void cut(const Segment& segment, bool& open, Lines& out) const {
+        const auto at = [&](double along) {
+            if (along <= 0) return segment.from;
+            if (along >= segment.length) return segment.to;
+            const double part = along / segment.length;
+            return Point{static_cast<float>(segment.from.x + (static_cast<double>(segment.to.x) - segment.from.x) * part),
+                         static_cast<float>(segment.from.y + (static_cast<double>(segment.to.y) - segment.from.y) * part)};
+        };
+        // The dash that came to the end of the segment before, carried on over the corner.
+        bool carried = open && !segment.starts && segment.first == 0;
+        open = false;
+        const auto draw = [&](double from, double to) {
+            const double begin = std::max(from, segment.first), end = std::min(to, segment.last);
+            if (carried && from <= 0) {
+                carried = false;
+            } else {
+                begin_line(out, false);
+                out.points.push_back(at(begin));
+            }
+            continue_line(out, at(end));
+            open = to >= segment.length;
+        };
+        if (segment.whole) {
+            draw(0, segment.length);
+            return;
+        }
+        // Where the cycle the seen part starts in began, from the segment's start (rarely exactly 0).
+        double cycle = std::floor((segment.before + segment.first) / segment.period) * segment.period - segment.before;
+        for (; cycle <= segment.last; cycle += segment.period) {
+            double from = cycle;
+            for (std::size_t index = 0; index < cycle_ && from <= segment.last; ++index) {
+                const double length = pattern_[index % pattern_.size()] * segment.times;
+                const double to = from + length;
+                if (index % 2 == 0) {
+                    if (length > 0 ? to > segment.first && from < segment.last : from >= segment.first && from < segment.last)
+                        draw(from, std::max(to, from + 1e-4));
+                }
+                from = to;
+            }
+        }
+    }
+
+    const Lines& lines_;
+    std::span<const float> pattern_;
+    std::size_t cycle_;
+    double total_, start_;
+    const Seen& seen_;
+};
+
+// Whether `lines` are cut into so many dashes that they are to be looked for where they are seen (FarDashes): from
+// the lines alone, so a view that moves or grows never changes which of the two makes them.
+bool past_counting(const Lines& lines, double total, std::size_t cycle) {
+    constexpr double most_dashes = 1 << 14;
+    double length = 0;
+    for (std::size_t line = 0; line < lines.count(); ++line) {
+        const std::span<const Point> points = lines.polygon(line);
+        if (points.size() < 2) continue;
+        for (std::size_t index = lines.closed[line] ? 0 : 1; index < points.size(); ++index) {
+            const Point& from = points[index == 0 ? points.size() - 1 : index - 1];
+            const float along = dist(from, points[index]);
+            if (!std::isfinite(along)) return true;
+            length += along;
+        }
+    }
+    return length / total * static_cast<double>(cycle) > most_dashes;
+}
+
 // The dashes of `lines` into `out`; false (and `out` untouched): the pattern draws the lines whole.
-bool dash(const Lines& lines, std::span<const float> pattern, float offset, Lines& out) {
+bool dash(const Lines& lines, std::span<const float> pattern, float offset, const Seen& seen, Lines& out) {
     double total = 0;
     for (float d : pattern) {
         // This low-level API has no CSS declaration to reject. Ignore invalid
@@ -89,6 +253,7 @@ bool dash(const Lines& lines, std::span<const float> pattern, float offset, Line
     double phase = std::isfinite(offset) ? dm::fmod(static_cast<double>(offset), total) : 0;
     if (phase < 0) phase += total;
     if (phase >= total) phase = 0; // rounding when a tiny negative phase is added to a large total
+    if (past_counting(lines, total, cycle)) return FarDashes(lines, pattern, cycle, total, phase, seen).into(out);
     std::size_t first = 0;
     while (first < cycle && phase >= pattern[first % pattern.size()]) {
         phase -= pattern[first % pattern.size()];
@@ -119,7 +284,7 @@ bool dash(const Lines& lines, std::span<const float> pattern, float offset, Line
                 float t = len > 0 ? pos / len : 0;
                 Point p{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
                 if (on) {
-                    out.points.push_back(p);
+                    continue_line(out, p);
                 } else {
                     begin_line(out, false);
                     out.points.push_back(p);
@@ -129,7 +294,7 @@ bool dash(const Lines& lines, std::span<const float> pattern, float offset, Line
                 left = std::max(pattern[k % pattern.size()], 1e-4f);
             }
             left -= len - pos;
-            if (on) out.points.push_back(b);
+            if (on) continue_line(out, b);
         }
         if (on && corners > 0 && last_line_size(out) < 2) drop_last_line(out);
     }
@@ -184,7 +349,7 @@ bool trim(const Lines& lines, float start, float end, float offset, Lines& out) 
         const std::size_t corners = points.size();
         const std::size_t segments = closed ? corners : corners - 1;
         for (std::size_t at = 0; at < segments; ++at) length += dist(points[at], points[(at + 1) % corners]);
-        if (!(length > 0)) continue;
+        if (!(length > 0) || !std::isfinite(length)) continue;
         double from = first + shift;
         from -= std::floor(from);
         const double to = from + (last - first);
@@ -197,6 +362,30 @@ bool trim(const Lines& lines, float start, float end, float offset, Lines& out) 
     return true;
 }
 
+// The part of the path's plane that `view` shows some of the stroke of: the view taken back through `m`, wider by as
+// much as a stroke reaches past its line (a cap's corner, a miter's point) and a pixel for the edge's own softness.
+Seen seen_of(const std::optional<PixelRect>& view, const Affine& m, const Stroke& stroke, double step) {
+    constexpr double everything = std::numeric_limits<double>::infinity();
+    Seen seen{-everything, -everything, everything, everything, m};
+    if (stroke.cap == Cap::round) seen.points_a_dash = 2 * (std::min<std::size_t>(256, static_cast<std::size_t>(dm::pi / std::max(step, 1e-3)) + 1) + 1);
+    if (!view) return seen;
+    const auto back = mlibs::geom::AffineD{m.a, m.b, m.c, m.d, m.e, m.f}.inverse();
+    if (!back) {  // a plane seen edge on: no part of it covers anything
+        seen.left = seen.top = everything, seen.right = seen.bottom = -everything;
+        return seen;
+    }
+    const double left = view->x - 1.0, top = view->y - 1.0;
+    const double right = static_cast<double>(view->x) + view->width + 1, bottom = static_cast<double>(view->y) + view->height + 1;
+    seen.left = seen.top = everything, seen.right = seen.bottom = -everything;
+    for (const auto& corner : {back->apply(left, top), back->apply(right, top), back->apply(left, bottom), back->apply(right, bottom)}) {
+        seen.left = std::min(seen.left, corner[0]), seen.right = std::max(seen.right, corner[0]);
+        seen.top = std::min(seen.top, corner[1]), seen.bottom = std::max(seen.bottom, corner[1]);
+    }
+    const double reach = static_cast<double>(stroke.width) / 2 * std::max(1.5, stroke.join == Join::miter ? static_cast<double>(stroke.miter_limit) : 0.0);
+    seen.left -= reach, seen.top -= reach, seen.right += reach, seen.bottom += reach;
+    return seen;
+}
+
 }  // namespace
 
 void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out) {
@@ -204,7 +393,8 @@ void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygo
     stroke_outline(path, m, stroke, out, scratch);
 }
 
-void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out, StrokeScratch& scratch) {
+void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out, StrokeScratch& scratch,
+                    const std::optional<PixelRect>& view) {
     float h = stroke.width / 2;
     if (!(h > 0)) return;
     float scale = m.max_scale();
@@ -229,9 +419,12 @@ void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygo
     if ((stroke.trim_start != 0 || stroke.trim_end != 1 || stroke.trim_offset != 0) &&
         trim(*lines, stroke.trim_start, stroke.trim_end, stroke.trim_offset, *other))
         std::swap(lines, other);
-    if (!stroke.dashes.empty() && dash(*lines, stroke.dashes, stroke.dash_offset, *other)) std::swap(lines, other);
-
     const double step = arc_step(h, tolerance);
+    if (!stroke.dashes.empty()) {
+        const Seen seen = seen_of(view, m, stroke, step);
+        if (dash(*lines, stroke.dashes, stroke.dash_offset, seen, *other)) std::swap(lines, other);
+    }
+
     Polygons& local = scratch.local;
     local.clear();
     std::vector<Point>& poly = scratch.poly;
@@ -245,7 +438,7 @@ void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygo
             if (stroke.cap == Cap::round) arc(poly, p[0], h, 0, dm::two_pi, step);
             else if (stroke.cap == Cap::square)
                 poly = {{p[0].x - h, p[0].y - h}, {p[0].x + h, p[0].y - h}, {p[0].x + h, p[0].y + h}, {p[0].x - h, p[0].y + h}};
-            emit(local, poly);
+            emit_dot(local, poly);
             continue;
         }
         const std::size_t n = p.size();
@@ -404,9 +597,11 @@ void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygo
     }
 }
 
-void stroke_coverage(PathData path, const Stroke& stroke, const Affine& m, PixelRect clip, Coverage& out) {
+void stroke_coverage(PathData path, const Stroke& stroke, const Affine& m, PixelRect clip, Coverage& out,
+                     const std::optional<PixelRect>& view) {
     Polygons polygons;
-    stroke_outline(path, m, stroke, polygons);
+    StrokeScratch scratch;
+    stroke_outline(path, m, stroke, polygons, scratch, view.value_or(clip));
     Rasterizer r;
     r.rasterize(polygons, FillRule::nonzero, clip, out);
 }

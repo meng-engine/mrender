@@ -362,7 +362,7 @@ namespace mrender::raster {
   [[nodiscard]] constexpr std::uint8_t matte_coverage(Rgba8 pixel, Matte mode) noexcept;
   struct ShadowScratch {
     PathBuilder shape, box;
-    Coverage blurred, inside, hole;
+    Coverage blurred, inside, hole, laid_out;
     std::vector<std::uint32_t> sums, passed;
   };
   class Canvas {
@@ -555,8 +555,8 @@ namespace mrender::raster {
     std::vector<float> lengths;
   };
   void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out);
-  void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out, StrokeScratch& scratch);
-  void stroke_coverage(PathData path, const Stroke& stroke, const Affine& m, PixelRect clip, Coverage& out);
+  void stroke_outline(PathData path, const Affine& m, const Stroke& stroke, Polygons& out, StrokeScratch& scratch, const std::optional<PixelRect>& view = std::nullopt);
+  void stroke_coverage(PathData path, const Stroke& stroke, const Affine& m, PixelRect clip, Coverage& out, const std::optional<PixelRect>& view = std::nullopt);
 }
 == mrender.raster.api:surface
 namespace mrender::raster {
@@ -667,6 +667,7 @@ export import :cpu;
 export import :gpu;
 export import :effects;
 export import :wire;
+export import :difference;
 == mrender.vector.api:cpu
 namespace mrender {
   struct RenderReport {
@@ -758,6 +759,34 @@ namespace mrender {
     std::int32_t merge_gap = 16;
   };
 }
+== mrender.vector.api:difference
+namespace mrender {
+  [[nodiscard]] std::string difference(const Encoded& from, const Encoded& to);
+  [[nodiscard]] std::expected<std::string, std::string> with_difference(std::string_view from, std::string_view difference, const WireLimits& limits = {…});
+  class PictureSender {
+    struct Picture {
+      std::uint64_t number = 0, against = 0;
+      std::string bytes;
+    };
+    [[nodiscard]] Picture next(const DisplayList& list);
+    void has(std::uint64_t number);
+  };
+  class PictureReceiver {
+    explicit PictureReceiver(WireLimits limits = {…}) : limits_(limits);
+    struct Shown {
+      std::uint64_t number = 0;
+      DisplayList list;
+    };
+    [[nodiscard]] std::expected<std::optional<Shown>, std::string> take(std::string_view bytes, const Remap& remap = {…});
+    [[nodiscard]] std::uint64_t has() const noexcept;
+  };
+  struct Uses {
+    std::vector<ImageRef> images;
+    std::vector<FontRef> fonts;
+    std::vector<EffectRef> effects;
+  };
+  [[nodiscard]] Uses uses(const DisplayList& list);
+}
 == mrender.vector.api:effect_template
 namespace mrender {
   inline constexpr std::string_view effect_template = R"…";
@@ -811,7 +840,7 @@ namespace mrender {
   struct EffectGpu {
     EffectPass pass = EffectPass::none;
     const mlibs::rhi::ShaderDesc* fragment = nullptr;
-    void (*derive)(std::span<const float> params, float scale, mlibs::geom::Rect layer, EffectFrame& out) = nullptr;
+    void (*derive)(std::span<const float> params, float scale, mlibs::geom::Rect layer, mlibs::geom::Size surface, EffectFrame& out) = nullptr;
     void (*rows)(std::span<const float> params, float scale, std::span<float> out) = nullptr;
   };
   struct EffectInfo {
@@ -846,6 +875,7 @@ namespace mrender {
     [[nodiscard]] const EffectInfo* info(EffectRef ref) const;
     [[nodiscard]] std::vector<std::string_view> names() const;
     [[nodiscard]] std::vector<float> params(EffectRef ref, std::span<const std::pair<std::string_view, float>> values) const;
+    void params(EffectRef ref, std::span<const float> given, std::vector<float>& out) const;
     [[nodiscard]] float reach(EffectRef ref, std::span<const float> params) const;
     [[nodiscard]] std::optional<float> output_reach(EffectRef ref, std::span<const float> params) const;
   };
@@ -937,10 +967,20 @@ namespace mrender {
 == mrender.vector.api:wire
 namespace mrender {
   [[nodiscard]] std::string encode(const DisplayList& list);
+  struct Encoded {
+    std::string bytes;
+    std::vector<std::uint32_t> at;
+  };
+  void encode(const DisplayList& list, Encoded& into);
   struct Remap {
     std::function<std::uint32_t(std::uint32_t)> font, image;
   };
-  [[nodiscard]] std::expected<void, std::string> decode(std::string_view bytes, DisplayList& into, const Remap& remap = {…});
+  struct WireLimits {
+    std::size_t bytes = std::size_t{…} << 27;
+    std::size_t commands = std::size_t{…} << 21;
+    std::size_t nested = 256;
+  };
+  [[nodiscard]] std::expected<void, std::string> decode(std::string_view bytes, DisplayList& into, const Remap& remap = {…}, const WireLimits& limits = {…});
 }
 == mrender.vector.svg
 namespace mrender::svg {

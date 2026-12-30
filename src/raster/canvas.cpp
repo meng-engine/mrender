@@ -425,7 +425,8 @@ void Canvas::fill_path(PathData path, FillRule rule, const Paint& paint, const A
 
 void Canvas::stroke_path(PathData path, const Stroke& stroke, const Paint& paint, const Affine& m) {
     polygons_.clear();
-    stroke_outline(path, m, stroke, polygons_, stroke_);
+    // Made for the whole target, whatever rows of it are drawn now: a band has the pixels the whole has.
+    stroke_outline(path, m, stroke, polygons_, stroke_, PixelRect{0, 0, base_->width(), base_->height()});
     composite_runs(FillRule::nonzero, paint);
 }
 
@@ -537,6 +538,11 @@ void Canvas::draw_image(const ImageView& image, const Rect& source, const Rect& 
     fill_rect(dest, p, m);
 }
 
+// The width of the three boxes a blur is made of (W3C Filter Effects: d = floor(σ·3·√(2π)/4 + 0.5)), and how far they
+// carry a pixel.
+static int blur_box(float sigma) { return static_cast<int>(std::floor(sigma * 3.0f * 2.5066282746310002f / 4.0f + 0.5f)); }
+static int blur_reach(float sigma) { return sigma > 0.25f ? 3 * (blur_box(sigma) / 2 + 1) : 0; }
+
 void blur(Coverage& c, float sigma) {
     std::vector<std::uint32_t> sums, passed;
     blur(c, sigma, sums, passed);
@@ -544,11 +550,10 @@ void blur(Coverage& c, float sigma) {
 
 void blur(Coverage& c, float sigma, std::vector<std::uint32_t>& buf, std::vector<std::uint32_t>& tmp) {
     if (!(sigma > 0.25f) || c.empty()) return;
-    // W3C Filter Effects: d = floor(σ·3·√(2π)/4 + 0.5), three box passes.
-    int d = static_cast<int>(std::floor(sigma * 3.0f * 2.5066282746310002f / 4.0f + 0.5f));
+    const int d = blur_box(sigma);
     if (d < 1) return;
     int r = d / 2;
-    int grow = 3 * (r + 1);
+    const int grow = blur_reach(sigma);
     PixelRect nb{c.bounds.x - grow, c.bounds.y - grow, c.bounds.width + 2 * grow, c.bounds.height + 2 * grow};
     buf.assign(static_cast<std::size_t>(nb.width) * nb.height, 0);
     for (std::int32_t y = 0; y < c.bounds.height; ++y)
@@ -600,6 +605,63 @@ void blur(Coverage& c, float sigma, std::vector<std::uint32_t>& buf, std::vector
         values[i] = static_cast<std::uint8_t>(std::min<std::uint32_t>(255, sums[i]));
 }
 
+namespace {
+
+// Where a shadow is blurred. A blur of up to `widest` pixels is made at the picture's own size. A wider one has no
+// detail a pixel of a smaller picture does not hold: it is made at a half, a quarter, … and laid out again, so what a
+// shadow takes is bounded by the view however wide its blur. The smaller picture's grid begins at the target's
+// origin: a band of rows has the pixels the whole has.
+struct Softened {
+    static constexpr float widest = 128;
+    float     sigma;      // the blur, in the pixels it is made in
+    float     scale = 1;  // of a pixel there by one of the target's
+    Affine    map;
+    PixelRect view;
+
+    Softened(float pixels, const Affine& m, PixelRect seen) : sigma(pixels), map(m), view(seen) {
+        while (sigma > widest) sigma /= 2, scale /= 2;
+        if (scale == 1) return;
+        map = Affine::scale(scale, scale) * m;
+        const auto low = [&](std::int32_t edge) { return static_cast<std::int32_t>(std::floor(static_cast<double>(edge) * scale)) - 1; };
+        const auto high = [&](std::int32_t edge) { return static_cast<std::int32_t>(std::ceil(static_cast<double>(edge) * scale)) + 1; };
+        view.x = low(seen.x), view.y = low(seen.y);
+        view.width = high(seen.x + seen.width) - view.x, view.height = high(seen.y + seen.height) - view.y;
+    }
+    // How far beyond the view the blur looks.
+    [[nodiscard]] int reach() const { return blur_reach(sigma) + 1; }
+
+    // `small`, made there, at the target's size where `seen` is, into `out`: between its pixels' middles, evenly.
+    void lay_out(const Coverage& small, PixelRect seen, Coverage& out) const {
+        const auto low = [&](std::int32_t edge) { return static_cast<double>(edge) / scale; };
+        const auto within = [](double edge, std::int32_t from, std::int32_t to) { return static_cast<std::int32_t>(std::clamp(edge, static_cast<double>(from), static_cast<double>(to))); };
+        const std::int32_t right = seen.x + seen.width, bottom = seen.y + seen.height;
+        out.bounds.x = within(low(small.bounds.x - 1), seen.x, right), out.bounds.y = within(low(small.bounds.y - 1), seen.y, bottom);
+        out.bounds.width = within(low(small.bounds.x + small.bounds.width + 1), seen.x, right) - out.bounds.x;
+        out.bounds.height = within(low(small.bounds.y + small.bounds.height + 1), seen.y, bottom) - out.bounds.y;
+        out.values.assign(static_cast<std::size_t>(out.bounds.width) * out.bounds.height, 0);
+        const auto value = [&](std::int32_t x, std::int32_t y) -> std::uint32_t {
+            const PixelRect& box = small.bounds;
+            return x < box.x || y < box.y || x >= box.x + box.width || y >= box.y + box.height ? 0 : small.at(x, y);
+        };
+        struct Place { std::int32_t at; std::uint32_t part; };  // the pixel before, and 256ths of the way to the next
+        const auto place = [&](std::int32_t pixel) {
+            const double at = (pixel + 0.5) * scale - 0.5, before = std::floor(at);
+            return Place{static_cast<std::int32_t>(before), static_cast<std::uint32_t>((at - before) * 256)};
+        };
+        for (std::int32_t row = 0; row < out.bounds.height; ++row) {
+            const Place down = place(out.bounds.y + row);
+            for (std::int32_t column = 0; column < out.bounds.width; ++column) {
+                const Place across = place(out.bounds.x + column);
+                const std::uint32_t above = value(across.at, down.at) * (256 - across.part) + value(across.at + 1, down.at) * across.part;
+                const std::uint32_t below = value(across.at, down.at + 1) * (256 - across.part) + value(across.at + 1, down.at + 1) * across.part;
+                out.values[static_cast<std::size_t>(row) * out.bounds.width + column] = static_cast<std::uint8_t>((above * (256 - down.part) + below * down.part + 32768) >> 16);
+            }
+        }
+    }
+};
+
+}  // namespace
+
 void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, float blur_radius, float spread, bool inset,
                          const Affine& m, PixelRect scissor, Coverage& out, Polygons& polygons, Rasterizer& rasterizer) {
     ShadowScratch scratch;
@@ -611,7 +673,9 @@ void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, 
                          ShadowScratch& scratch) {
     out.values.clear();
     out.bounds = {};
-    float sigma = blur_radius / 2;
+    const float pixels = std::max(0.0f, blur_radius / 2 * m.max_scale());
+    if (!std::isfinite(pixels)) return;  // spread over everything there is: nothing of it anywhere
+    const Softened soft(pixels, m, scissor);
     PathBuilder& pb = scratch.shape;
     pb.clear();
     Coverage& shape = scratch.blurred;
@@ -622,14 +686,19 @@ void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, 
                        std::max(0.0f, radii.bottom_right + spread), std::max(0.0f, radii.bottom_left + spread)};
         rounded_rect_path(pb, s, rr);
         // Rasterise beyond the clip by the blur's reach, so the blur sees the whole edge.
-        int reach = 8 + static_cast<int>(std::ceil(3 * blur_radius * m.max_scale()));
-        PixelRect sc = scissor;
+        const int reach = soft.reach();
+        const PixelRect sc = soft.view;
         PixelRect limit = intersect(everywhere, {sc.x - reach, sc.y - reach, sc.width + 2 * reach, sc.height + 2 * reach});
         polygons_.clear();
-        flatten(pb.data(), m, polygons_);
+        flatten(pb.data(), soft.map, polygons_);
         rasterizer_.rasterize(polygons_, FillRule::nonzero, limit, shape);
-        blur(shape, sigma * m.max_scale(), scratch.sums, scratch.passed);
+        blur(shape, soft.sigma, scratch.sums, scratch.passed);
         if (shape.empty()) return;
+        if (soft.scale != 1) {
+            soft.lay_out(shape, scissor, scratch.laid_out);
+            std::swap(shape, scratch.laid_out);
+            if (shape.empty()) return;
+        }
         // The shadow shows outside the box only (CSS): shadow × (1 − box).
         PathBuilder& box = scratch.box;
         box.clear();
@@ -670,11 +739,12 @@ void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, 
         flatten(box.data(), m, polygons_);
         rasterizer_.rasterize(polygons_, FillRule::nonzero, scissor, outer);
         if (outer.empty()) return;
-        PixelRect pad{outer.bounds.x - 4 - static_cast<int>(3 * blur_radius), outer.bounds.y - 4 - static_cast<int>(3 * blur_radius),
-                      outer.bounds.width + 8 + static_cast<int>(6 * blur_radius), outer.bounds.height + 8 + static_cast<int>(6 * blur_radius)};
+        const Softened within(pixels, m, outer.bounds);
+        const int reach = within.reach();
+        const PixelRect pad{within.view.x - reach, within.view.y - reach, within.view.width + 2 * reach, within.view.height + 2 * reach};
         rounded_rect_path(pb, s, rr);
         polygons_.clear();
-        flatten(pb.data(), m, polygons_);
+        flatten(pb.data(), within.map, polygons_);
         rasterizer_.rasterize(polygons_, FillRule::nonzero, pad, shape);
         // Complement within the padded box, then blur.
         Coverage& hole = scratch.hole;
@@ -692,7 +762,11 @@ void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, 
                         255 - shrunk_values[static_cast<std::size_t>(y) * shrunk.width + x]);
                 }
         }
-        blur(hole, sigma * m.max_scale(), scratch.sums, scratch.passed);
+        blur(hole, within.sigma, scratch.sums, scratch.passed);
+        if (within.scale != 1) {
+            within.lay_out(hole, outer.bounds, scratch.laid_out);
+            std::swap(hole, scratch.laid_out);
+        }
         const PixelRect box_bounds = outer.bounds, hole_bounds = hole.bounds;
         // out's own values (`outer` is `out`): each multiplied in place.
         std::uint8_t* const box_values = outer.values.data();

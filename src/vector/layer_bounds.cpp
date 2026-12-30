@@ -52,8 +52,7 @@ bool LayerBoundsMap::measure(const DisplayList& list,const Affine& initial,float
             else if(push.bounds_mode!=LayerBoundsMode::declared)return false;
             entry.output=entry.content;
             if(const auto* info=effects().info(push.effect)) {
-                parameters_.assign(push.params.begin(),push.params.end());
-                for(std::size_t p=parameters_.size();p<info->params.size();++p)parameters_.push_back(info->params[p].value);
+                effects().params(push.effect,push.params,parameters_);
                 if(!info->identity || !info->identity(parameters_)) {
                     const auto reach=effects().output_reach(push.effect,parameters_);
                     if(!reach || !std::isfinite(*reach) || *reach<0)return false;

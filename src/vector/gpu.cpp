@@ -704,7 +704,7 @@ struct GpuRenderer::Impl {
             // (Asked of the glyph's mask once: the next level of the same glyph knows.)
             const std::uint64_t which = std::uint64_t{font.id} << 32 | glyph;
             auto known = coloured.find(which);
-            if (known == coloured.end()) known = coloured.emplace(which, glyphs.mask(font, glyph, 16, {0, 0}).color != nullptr).first;
+            if (known == coloured.end()) known = coloured.emplace(which, mrender::coloured(glyphs, font, glyph)).first;
             const bool colour = known->second;
             Outlined& kept = outline_kept(key, colour ? mrender::raster::PathData{} : glyphs.outline(font, glyph), {}, top);
             kept.blank = kept.count == 0 && !colour;
@@ -1067,10 +1067,7 @@ struct GpuRenderer::Impl {
                 break;
             }
             case EffectPass::particles: {
-                const auto size = static_cast<std::int32_t>(e.uniforms.derived[0]);
-                const auto x0 = static_cast<std::int32_t>(e.uniforms.derived[1]), y0 = static_cast<std::int32_t>(e.uniforms.derived[2]);
-                const auto x1 = static_cast<std::int32_t>(e.uniforms.derived[3]), y1 = static_cast<std::int32_t>(e.uniforms.derived[4]);
-                const std::int32_t across = (x1 - x0 + size - 1) / size, down = (y1 - y0 + size - 1) / size;
+                const auto across = static_cast<std::int32_t>(e.uniforms.derived[3]), down = static_cast<std::int32_t>(e.uniforms.derived[4]);
                 list.begin_render({e.result, mlibs::rhi::LoadOp::clear, {0, 0, 0, 0}});
                 if (across > 0 && down > 0) {
                     list.set_pipeline(particles_pipeline);
@@ -1895,8 +1892,8 @@ mlibs::rhi::Result<RenderReport> GpuRenderer::render(const DisplayList& dl, mlib
                 else if (std::holds_alternative<PopLayer>(all[pop]) && --depth == 0) break;
             }
             if (pop >= all.size()) return false;  // unbalanced: an ordinary layer
-            std::vector<float> params(push.params.begin(), push.params.end());
-            if (info) for (std::size_t k = params.size(); k < info->params.size(); ++k) params.push_back(info->params[k].value);
+            std::vector<float> params;
+            effects().params(push.effect, push.params, params);
             if (info && info->identity && info->identity(params)) return false;
             const bool drawable = info && info->gpu.pass != EffectPass::none &&
                                   (info->gpu.pass != EffectPass::pixel || (info->gpu.fragment && template_shaped(*info->gpu.fragment)));
@@ -1918,6 +1915,7 @@ mlibs::rhi::Result<RenderReport> GpuRenderer::render(const DisplayList& dl, mlib
                 for(const auto& parent:open)if(parent.effect){origin.x+=parent.device.x;origin.y+=parent.device.y;}
                 layer=measured->area.offset({-origin.x,-origin.y});
             }
+            layer = effect_area(layer);
             const Rect screen{-viewport_reach, -viewport_reach, static_cast<float>(here().w) + 2 * viewport_reach, static_cast<float>(here().h) + 2 * viewport_reach};
             const Rect wanted = Rect{layer.x - reach, layer.y - reach, layer.width + 2 * reach, layer.height + 2 * reach}.intersection(screen);
             if (wanted.empty()) {  // nothing of it on the surface
@@ -1929,7 +1927,7 @@ mlibs::rhi::Result<RenderReport> GpuRenderer::render(const DisplayList& dl, mlib
             const auto w = static_cast<std::uint32_t>(std::ceil(wanted.right()) - x0), h = static_cast<std::uint32_t>(std::ceil(wanted.bottom()) - y0);
             const Rect inside = layer.offset({-x0, -y0});
             EffectFrame frame;
-            if (info->gpu.derive) info->gpu.derive(params, scale, inside, frame);
+            if (info->gpu.derive) info->gpu.derive(params, scale, inside, {static_cast<float>(w), static_cast<float>(h)}, frame);
             step.uniforms.size = {static_cast<float>(w), static_cast<float>(h), scale, 0};
             step.uniforms.layer = {inside.x, inside.y, inside.width, inside.height};
             for (std::size_t k = 0; k < std::min<std::size_t>(params.size(), 16); ++k) step.uniforms.params[k] = params[k];
@@ -2375,7 +2373,7 @@ mlibs::rhi::Result<RenderReport> GpuRenderer::render(const DisplayList& dl, mlib
                                                                   .trim_start = c.style.trim_start,
                                                                   .trim_end = c.style.trim_end,
                                                                   .trim_offset = c.style.trim_offset},
-                                                                 m(), pixels(clips.back()), cov);
+                                                                 m(), pixels(clips.back()), cov, whole());
                                      }),
                              0, 0, c.paint);
                     } else if constexpr (std::same_as<T, DrawImage>) {
@@ -2460,7 +2458,7 @@ mlibs::rhi::Result<RenderReport> GpuRenderer::render(const DisplayList& dl, mlib
                                 k.u64(6).u64(c.font.id).u64(gl.id).affine(pl.outline).pixels(pixels(clips.back()));
                                 if (!g.cached.contains(k.value()) && outlined_instead(k.value(), c, gl.id, pl.outline, paint, scale)) continue;
                                 const mrender::raster::PathData outline = res.glyphs->outline(c.font, gl.id);
-                                if (!outline.verbs.empty()) {
+                                if (!outline.verbs.empty() && !coloured(*res.glyphs, c.font, gl.id)) {
                                     mask(g.cover(k.value(),
                                                  [&](mrender::raster::Coverage& cov) {
                                                      mrender::raster::fill_coverage(outline, pl.outline, mrender::raster::FillRule::nonzero, pixels(clips.back()), cov);
@@ -2468,7 +2466,7 @@ mlibs::rhi::Result<RenderReport> GpuRenderer::render(const DisplayList& dl, mlib
                                          0, 0, paint, scale);
                                 } else {
                                     // A colour glyph (emoji): its image at device size, under the glyph's transform.
-                                    const float s = mm.max_scale();
+                                    const float s = image_scale(c.size, mm);
                                     const GlyphMask gm = res.glyphs->mask(c.font, gl.id, c.size * s, {0, 0});
                                     if (gm.color) {
                                         const auto& b = gm.color_bounds;
