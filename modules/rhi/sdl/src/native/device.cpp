@@ -518,7 +518,7 @@ public:
         window_ = window;
         claiming.reset();
         // The claim made the swapchain with SDL's own parameters, which are SDR and in step with the display: set again
-        // only when they are not what is asked — setting them makes the swapchain anew (48 ms on an RTX 4080, X11).
+        // only when they are not what is asked — setting them makes the swapchain anew (48 ms on a discrete GPU, X11).
         if (vsync || !SDL_WindowSupportsGPUPresentMode(device_, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) return {};
         mlibs::trace::Span parameters("device.swapchain", "rhi");
         if (!SDL_SetGPUSwapchainParameters(device_, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_IMMEDIATE))
@@ -688,7 +688,7 @@ Result<Submission> SdlDevice::run(const CommandList& list) {
     }
     if (total) {
         // Never smaller than 8 MiB: making the buffer again larger costs milliseconds (measured on an
-        // RTX 4080: some 14 ms for 16 MiB), which a frame in the middle of a run has not got; a frame's
+        // a discrete GPU: some 14 ms for 16 MiB), which a frame in the middle of a run has not got; a frame's
         // usual uploads fit the first one.
         if (!transfer(upload_, upload_capacity_, std::max<std::uint32_t>(total, 8u << 20), SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD))
             return fail(Errc::out_of_memory, sdl_error("creating the upload buffer"));
@@ -1080,7 +1080,7 @@ Making create_async(const Options& options, std::function<void(Device*)> made) {
     making.video_held_ = true;
     // SDL's GPU device made off the main thread: the window opened meanwhile on the calling thread must not load a
     // graphics library of its own (the host's windows say their graphics are external), and the device claims no
-    // window there — `claim` comes later, on the calling thread. Verified on Vulkan (lavapipe, an RTX 4080).
+    // window there — `claim` comes later, on the calling thread. Verified on Vulkan (lavapipe, a discrete GPU).
     making.made_ = std::async(std::launch::async, [options, then = std::move(made)]() -> Result<std::unique_ptr<Device>> {
         std::optional<mlibs::trace::Span> span{std::in_place, "device.make", "rhi"};  // its own thread's: what a start waits for, if it does
         auto device = make(options, false);

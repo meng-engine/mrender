@@ -1243,7 +1243,7 @@ Cases suite_of() {
         const Apart all = apart(drawn->reference, drawn->device, false, 6);
         std::println("a coated box, a ball mirroring red, a post with a sheen and a ball of brushed steel: {} of {} pixels further than 6 levels from the reference ({:.2f}%), mean {:.3f}, worst {}", all.off, all.compared,
                      100.0 * static_cast<double>(all.off) / static_cast<double>(all.compared), all.mean, all.worst);
-        // Measured: 42 and 41 of 129,600 pixels on lavapipe and an RTX 4080 (5 and 4 before the brushed ball).
+        // Measured: 42 and 41 of 129,600 pixels on lavapipe and a discrete GPU (5 and 4 before the brushed ball).
         expect(lt(static_cast<double>(all.off), 0.001 * static_cast<double>(all.compared)));
         expect(lt(all.mean, 0.1));
     });
@@ -1365,7 +1365,7 @@ Cases suite_of() {
         std::println("with a ball of brushed steel and one of velvet: {} of {} pixels further than 6 levels from the reference, mean {:.3f}, worst {}; of the steel's {}, {}; of the velvet's {}, {}", with_steel.off,
                      with_steel.compared, with_steel.mean, with_steel.worst, steel_seen, steel_off, velvet_seen, velvet_off);
         expect(gt(steel_seen, std::size_t{2000})) << steel_seen;
-        // Measured on an RTX 4080 and on lavapipe: 2 pixels elsewhere; of the ball's 3,662, 148 and 150 (4.0%) — on
+        // Measured on a discrete GPU and on lavapipe: 2 pixels elsewhere; of the ball's 3,662, 148 and 150 (4.0%) — on
         // the edges of its drawn-out rings, where the horizon's edge stretched over it moves a pixel with the
         // device's single precision in a way's direction (the reference chooses its ways in double).
         expect(gt(velvet_seen, std::size_t{2000})) << velvet_seen;
@@ -1728,7 +1728,7 @@ Cases suite_of() {
             if (blocks.worst >= 3.0 || static_cast<double>(all.off) >= 0.0004 * static_cast<double>(all.compared)) say_apart(reference, *pixels, 6);
             expect(lt(blocks.worst, 3.0)) << looks << "looks, the block at" << blocks.left << blocks.top;
             // (A pixel an outline crosses, worked out beside its triangle, is in the box's shadow under the floor it stands
-            // on: a row of them, 75 pixels on the RTX 4080 before the shading was held to the triangle.)
+            // on: a row of them, 75 pixels on a discrete GPU before the shading was held to the triangle.)
             expect(lt(static_cast<double>(all.off), 0.0004 * static_cast<double>(all.compared))) << looks;
             expect(lt(all.mean, 0.1)) << looks;
             if (looks != 1) continue;
@@ -2182,7 +2182,7 @@ Cases suite_of() {
         // The transcoder's two outputs of one file — its BC7 (or ASTC, ETC2) and its pixels — drawn by the same
         // device: what packing changes, apart from how the device samples a picture at all. Within what the floor of
         // tiles is held to against the reference (`mesh.textures`), and a mean a fifth of a level.
-        // Measured on an RTX 4080 (BC7): against the reference 45 further than 6 levels, 8 further than 16, mean
+        // Measured on a discrete GPU (BC7): against the reference 45 further than 6 levels, 8 further than 16, mean
         // 0.062 — the same picture as light 45 and 0.060. On Apple's paravirtual device (BC7) 406 and 387: its
         // sampling of this sRGB picture's sizes is itself 0.3 % from the reference (red 102), the blocks add 19.
         const Apart packed_apart = apart(as_light, as_blocks, 6), packed_loosely = apart(as_light, as_blocks, 16);
@@ -2327,7 +2327,7 @@ Cases suite_of() {
             std::println("the layers' own pictures{}: {} draws with pictures; {} of {} pixels further than 6 levels from the reference, mean {:.3f}, worst {}; coat {} of {}, sheen {} of {}, drawn out {} of {}, film {} of {}",
                          pictured ? " under a picture" : "", told.textured, all.off, all.compared, all.mean, all.worst, ball_off[0], ball_seen[0], ball_off[1], ball_seen[1], ball_off[2], ball_seen[2], ball_off[3], ball_seen[3]);
             expect(ge(told.textured, 6u)) << told.textured;
-            // Measured on lavapipe and an RTX 4080: of each ball's 2,700–2,950 pixels at most 3 further than 6
+            // Measured on lavapipe and a discrete GPU: of each ball's 2,700–2,950 pixels at most 3 further than 6
             // levels, the drawn-out one's 8 and 14 (its rings' edges, as `mesh.about`'s); 13–19 over the frame.
             for (std::size_t ball = 0; ball < 4; ++ball) {
                 expect(gt(ball_seen[ball], std::size_t{1000})) << ball;
@@ -2579,7 +2579,7 @@ Cases suite_of() {
                      100.0 * static_cast<double>(fence_both) / static_cast<double>(std::max<std::size_t>(fence_either, 1)), all.off, all.compared,
                      100.0 * static_cast<double>(all.off) / static_cast<double>(all.compared), loosely.off, all.mean, passes_differ);
         expect(eq(passes_differ, std::size_t{0}));
-        // Measured on an RTX 4080: 6 pixels name another draw; of 9,297 fence pixels the two agree on 9,295; 138
+        // Measured on a discrete GPU: 6 pixels name another draw; of 9,297 fence pixels the two agree on 9,295; 138
         // pixels further than 6 levels (a texel's width along the shadows' edges), mean 0.13.
         expect(lt(static_cast<double>(other), 0.001 * width * height)) << "an edge's pixels, and a picket's";
         expect(gt(static_cast<double>(fence_both), 0.99 * static_cast<double>(fence_either)));
@@ -2854,7 +2854,7 @@ Cases suite_of() {
         expect(lt(static_cast<double>(off_at[0]), 0.002 * static_cast<double>(seen_at[0])));
         // The ball: the device estimates the way through from the far sides it draws and walks the way out over the
         // frame (Wyman 2005 and a march); the reference follows it exactly through the mesh's tree. Measured on an
-        // RTX 4080 and on lavapipe alike: 688 of its 3,674 pixels further than 6 levels (18.7%), mean 11.9 levels —
+        // a discrete GPU and on lavapipe alike: 688 of its 3,674 pixels further than 6 levels (18.7%), mean 11.9 levels —
         // read at the straight exit (as before the far sides) 2,547 (69.3%), mean 46.2. The rest is at its rim, where
         // the far side's picture runs out under the bent ray, and where the true ray meets the side of a thing the
         // eye does not see: red 87.

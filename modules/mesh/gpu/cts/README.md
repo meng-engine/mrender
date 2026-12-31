@@ -34,7 +34,7 @@ Where it runs, and what it measured there (480 × 270; pixels further than 6 lev
 | the page's WebGPU (headless Chromium, SwiftShader) | `tests/mesh_webgpu_test.cpp`, `omui-devtools check browser` | 24 | 367 | 128 | 871 |
 | the page's WebGL2 (ANGLE on SwiftShader) | `tests/mesh_webgl_test.cpp`, `omui-devtools check browser` | 24 | 367 | 128 | 871 |
 
-All 24 cases pass on each, and on an RTX 4080 through SDL_GPU. WebGL2 runs the same shaders (ESSL) and float targets: no case is lowered for it.
+All 24 cases pass on each, and on a discrete GPU through SDL_GPU. WebGL2 runs the same shaders (ESSL) and float targets: no case is lowered for it.
 
 ## Agent surface
 

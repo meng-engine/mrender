@@ -93,7 +93,7 @@ protected:
 };
 
 // A band's share of a frame's estimated work (CpuOptions::band_work), and what a command costs beyond its area: about
-// 0.7 ms of drawing on an i9-13900K core (0.65 ns a unit, the 10,000-row list's whole frame), more than ten times what
+// 0.7 ms of drawing on a desktop processor's core (0.65 ns a unit, the 10,000-row list's whole frame), more than ten times what
 // waking a thread costs (tests/bench `core/list-scroll/raster*`; .agents/docs/2026-11-27-raster-pool-fan-out-design.md §4).
 inline constexpr std::uint64_t default_band_work = 1u << 20;
 inline constexpr std::uint64_t command_work = 256;
