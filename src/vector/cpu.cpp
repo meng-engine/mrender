@@ -119,10 +119,17 @@ struct CpuRenderer::Scratch {
 
     PaintConv                  paints;
     Path                       path;
+    std::vector<mrender::raster::Rgba8> rows;    // what is drawn before it goes to a surface with blue first
     explicit Scratch(mrender::raster::Surface& target) : canvas(target) {}
 };
 
 namespace {
+
+// As many rows of a target as a core keeps in the cache of its own.
+std::int32_t at_hand(const mrender::raster::Surface& target) {
+    constexpr int bytes = 512 << 10;
+    return std::max(16, bytes / std::max(1, target.width() * 4));
+}
 
 // The glyph masks and outlines of a frame, looked up by the calling thread
 // before the bands are drawn at the same time: the bands then only read this
@@ -407,7 +414,7 @@ RenderReport CpuRenderer::render(const DisplayList& list, mrender::raster::Surfa
         band.top = std::clamp(band.top, 0, target.height());
         band.bottom = std::clamp(band.bottom, band.top, target.height());
         Scratch& sc = d.take(target);
-        if (band.bottom > band.top) draw(sc, list, target, res, options, band, band.top == 0 && band.bottom == target.height(), report);
+        if (band.bottom > band.top) draw_to(sc, list, target, res, options, band, band.top == 0 && band.bottom == target.height(), target.height(), report);
         d.give(sc);
         return report;
     }
@@ -419,9 +426,9 @@ RenderReport CpuRenderer::render(const DisplayList& list, mrender::raster::Surfa
 
     if (!options.parallel || d.task_ends.size() < 2) {
         Scratch& sc = d.take(target);
-        if (whole && !options.parallel) draw(sc, list, target, res, options, {0, target.height()}, true, report);
+        if (whole && !options.parallel) draw_to(sc, list, target, res, options, {0, target.height()}, true, at_hand(target), report);
         else
-            for (RowSpan band : d.tasks) draw(sc, list, target, res, options, band, false, report);
+            for (RowSpan band : d.tasks) draw_to(sc, list, target, res, options, band, false, at_hand(target), report);
         d.give(sc);
         return report;
     }
@@ -442,7 +449,7 @@ RenderReport CpuRenderer::render(const DisplayList& list, mrender::raster::Surfa
     d.reports.assign(d.task_ends.size(), RenderReport{});
     options.parallel->run(d.task_ends.size(), [&](std::size_t i) {
         Scratch& sc = d.take(target);
-        for (std::size_t at = i ? d.task_ends[i - 1] : 0; at < d.task_ends[i]; ++at) draw(sc, list, target, shared, options, d.tasks[at], false, d.reports[i]);
+        for (std::size_t at = i ? d.task_ends[i - 1] : 0; at < d.task_ends[i]; ++at) draw_to(sc, list, target, shared, options, d.tasks[at], false, at_hand(target), d.reports[i]);
         d.give(sc);
     });
     for (const RenderReport& r : d.reports) {
@@ -920,6 +927,22 @@ void CpuRenderer::draw(Scratch& sc, const DisplayList& list, mrender::raster::Su
                 }
             },
             command);
+    }
+}
+
+// A band of the target: drawn there, or (`blue_first`) in rows of this thread's, `most` at a time, and turned on their way.
+void CpuRenderer::draw_to(Scratch& sc, const DisplayList& list, mrender::raster::Surface& target, const Resources& res, const CpuOptions& options,
+                          RowSpan band, bool whole, std::int32_t most, RenderReport& report) {
+    if (!options.blue_first) return draw(sc, list, target, res, options, band, whole, report);
+    const auto width = static_cast<std::size_t>(target.width());
+    for (std::int32_t top = band.top; top < band.bottom; top += most) {
+        const RowSpan part{top, std::min(band.bottom, top + most)};
+        if (sc.rows.size() < width * static_cast<std::size_t>(part.bottom - part.top)) sc.rows.resize(width * static_cast<std::size_t>(part.bottom - part.top));
+        auto near = mrender::raster::Surface::rows_over(sc.rows, target.width(), target.height(), part.top);
+        if (!options.clear)  // over what is there
+            for (std::int32_t y = part.top; y < part.bottom; ++y) mrender::raster::copy_turned(std::span(target.row(y), width), near.row(y));
+        draw(sc, list, near, res, options, part, false, report);
+        for (std::int32_t y = part.top; y < part.bottom; ++y) mrender::raster::copy_turned(std::span(near.row(y), width), target.row(y));
     }
 }
 

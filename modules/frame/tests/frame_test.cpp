@@ -87,6 +87,24 @@ UTest cases{"frame", [] {
         expect(eq(report.width, W) && report.layers[1].report.commands > 0u);
     };
 
+    "layers composed with blue first are the same frame, red and blue turned: whole, and the rows that are drawn alone"_test = [] {
+        Picture picture;
+        const std::array layers{mrender::FrameLayer{.name = "world", .list = &picture.behind}, mrender::FrameLayer{.name = "ui", .list = &picture.front}};
+        auto expected = picture.surface;
+        raster::turn_red_and_blue(expected, 0, H);
+        std::vector<raster::Rgba8> memory(static_cast<std::size_t>(W) * H);    // that of who shows it
+        auto there = raster::Surface::over(memory, W, H);
+        picture.frame.render(layers, there, {.background = geom::Color::black(), .blue_first = true});
+        expect(std::ranges::equal(memory, expected.pixels())) << "drawn where it is shown from";
+        std::ranges::fill(memory, raster::Rgba8{1, 2, 3, 4});
+        const std::array<mrender::RowSpan, 1> rows{{{10, 70}}};
+        picture.frame.render(layers, there, {.background = geom::Color::black(), .rows = rows, .blue_first = true});
+        bool others = true;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) others = others && there.at(x, y) == (y >= 10 && y < 70 ? expected.at(x, y) : raster::Rgba8{1, 2, 3, 4});
+        expect(others);
+    };
+
     "a pixel is traced to the topmost layer that keeps what drew it, and that layer's object"_test = [] {
         Picture picture;
         const auto button = picture.frame.at(30, 70), panel = picture.frame.at(90, 70), sun = picture.frame.at(120, 30), sky = picture.frame.at(4, 4);

@@ -28,6 +28,7 @@ namespace mrender {
     std::uint64_t band_work = default_band_work;
     bool measure = false;
     std::function<std::optional<mrender::raster::ImageView>(std::uint64_t id)> external;
+    bool blue_first = false;
   };
   struct LayerReport {
     std::string name;

@@ -7,26 +7,66 @@ namespace mrender::raster {
 
 Surface::Surface(int width, int height) { resize(width, height); }
 
+Surface Surface::over(std::span<Rgba8> pixels, int width, int height) {
+    Surface out;
+    if (width > 0 && height > 0 && pixels.size() >= static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) out.width_ = width, out.height_ = height, out.first_ = pixels.data();
+    return out;
+}
+Surface Surface::rows_over(std::span<Rgba8> pixels, int width, int height, int top) {
+    Surface out;
+    out.width_ = width, out.height_ = height, out.first_ = pixels.data() - static_cast<std::ptrdiff_t>(top) * width;
+    return out;
+}
+Surface::Surface(const Surface& other) : width_{other.width_}, height_{other.height_}, own_{other.pixels().begin(), other.pixels().end()} { first_ = own_.data(); }
+Surface& Surface::operator=(const Surface& other) {
+    if (this == &other) return *this;
+    own_.assign(other.pixels().begin(), other.pixels().end());
+    width_ = other.width_, height_ = other.height_, first_ = own_.data();
+    return *this;
+}
+Surface::Surface(Surface&& other) noexcept
+    : width_{std::exchange(other.width_, 0)}, height_{std::exchange(other.height_, 0)}, first_{std::exchange(other.first_, nullptr)}, own_{std::exchange(other.own_, {})} {}
+Surface& Surface::operator=(Surface&& other) noexcept {
+    if (this == &other) return *this;
+    own_ = std::exchange(other.own_, {});  // (the vector's own memory goes with it: its first pixel stays where it was)
+    width_ = std::exchange(other.width_, 0), height_ = std::exchange(other.height_, 0), first_ = std::exchange(other.first_, nullptr);
+    return *this;
+}
+
 void Surface::resize(int width, int height) {
     width_ = std::max(0, width);
     height_ = std::max(0, height);
-    pixels_.assign(static_cast<std::size_t>(width_) * height_, Rgba8{});
+    own_.assign(static_cast<std::size_t>(width_) * height_, Rgba8{});
+    first_ = own_.data();
+}
+
+void turn_red_and_blue(Surface& surface, int top, int bottom) noexcept {
+    for (int y = std::max(top, 0); y < std::min(bottom, surface.height()); ++y) copy_turned(std::span(surface.row(y), static_cast<std::size_t>(surface.width())), surface.row(y));
+}
+
+void copy_turned(std::span<const Rgba8> from, Rgba8* to) noexcept {
+    // Of whole words, which a processor turns many at a time.
+    for (std::size_t x = 0; x < from.size(); ++x) {
+        const auto word = std::bit_cast<std::uint32_t>(from[x]);
+        to[x] = std::bit_cast<Rgba8>(std::endian::native == std::endian::little ? (word & 0xff00ff00u) | (word & 0xffu) << 16 | (word >> 16 & 0xffu)
+                                                                                : (word & 0x00ff00ffu) | (word & 0xff00u) << 16 | (word >> 16 & 0xff00u));
+    }
 }
 
 void Surface::clear(Rgba8 value) {
     // A pixel's four bytes alike (white, transparent black): every byte one value, set by the
     // library's widest stores rather than a pixel at a time.
     if (value.r == value.g && value.g == value.b && value.b == value.a) {
-        std::memset(pixels_.data(), value.r, pixels_.size() * sizeof(Rgba8));
+        std::memset(static_cast<void*>(first_), value.r, pixels().size() * sizeof(Rgba8));
         return;
     }
-    std::ranges::fill(pixels_, value);
+    std::ranges::fill(pixels(), value);
 }
 
 std::uint64_t Surface::hash() const noexcept {
     mlibs::hash::Fnv1a h;
     h.le(static_cast<std::uint64_t>(width_), 2).le(static_cast<std::uint64_t>(height_), 2);
-    for (const Rgba8& p : pixels_) h.byte(p.r).byte(p.g).byte(p.b).byte(p.a);
+    for (const Rgba8& p : pixels()) h.byte(p.r).byte(p.g).byte(p.b).byte(p.a);
     return h.value();
 }
 

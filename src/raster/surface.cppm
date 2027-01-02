@@ -1,9 +1,10 @@
 // openmui.raster:surface — pixels and coverage masks.
 //
 // A Surface is premultiplied RGBA, 8 bits per channel, rows top to bottom
-// (the render interface's format, spec §7 R-1; a host that wants BGRA swaps
-// at presentation). A Mask is 8-bit coverage. Both own their memory; views
-// borrow it.
+// (the render interface's format, spec §7 R-1; a display that wants blue first
+// has the rows turned as they are drawn, CpuOptions::blue_first). A Mask is
+// 8-bit coverage. Both own their memory, but for a Surface `over` another's;
+// views borrow it.
 export module mrender.raster.api:surface;
 
 import std;
@@ -47,20 +48,30 @@ class Surface {
 public:
     Surface() = default;
     Surface(int width, int height);
+    // Upon pixels that are another's and stay so, row after row, and has to outlive it: drawn into as any other. A copy has
+    // its own, and so has this once it is given another size.
+    [[nodiscard]] static Surface over(std::span<Rgba8> pixels, int width, int height);
+    // The rows from `top` on of a surface of this size, as many as the pixels are: no other row of it may be looked at.
+    [[nodiscard]] static Surface rows_over(std::span<Rgba8> pixels, int width, int height, int top);
+    Surface(const Surface& other);
+    Surface& operator=(const Surface& other);
+    Surface(Surface&& other) noexcept;
+    Surface& operator=(Surface&& other) noexcept;
+    ~Surface() = default;
 
     [[nodiscard]] inline int width() const noexcept { return width_; }
     [[nodiscard]] inline int height() const noexcept { return height_; }
-    [[nodiscard]] inline Rgba8* row(int y) noexcept { return pixels_.data() + static_cast<std::size_t>(y) * width_; }
-    [[nodiscard]] inline const Rgba8* row(int y) const noexcept { return pixels_.data() + static_cast<std::size_t>(y) * width_; }
+    [[nodiscard]] inline Rgba8* row(int y) noexcept { return first_ + static_cast<std::size_t>(y) * width_; }
+    [[nodiscard]] inline const Rgba8* row(int y) const noexcept { return first_ + static_cast<std::size_t>(y) * width_; }
     [[nodiscard]] inline Rgba8& at(int x, int y) noexcept { return row(y)[x]; }
     [[nodiscard]] inline const Rgba8& at(int x, int y) const noexcept { return row(y)[x]; }
-    [[nodiscard]] inline std::span<Rgba8> pixels() noexcept { return pixels_; }
-    [[nodiscard]] inline std::span<const Rgba8> pixels() const noexcept { return pixels_; }
+    [[nodiscard]] inline std::span<Rgba8> pixels() noexcept { return {first_, static_cast<std::size_t>(width_) * height_}; }
+    [[nodiscard]] inline std::span<const Rgba8> pixels() const noexcept { return {first_, static_cast<std::size_t>(width_) * height_}; }
     // The pixels as bytes, R G B A in order.
     [[nodiscard]] std::span<const std::uint8_t> bytes() const noexcept {
-        return {reinterpret_cast<const std::uint8_t*>(pixels_.data()), pixels_.size() * 4};
+        return {reinterpret_cast<const std::uint8_t*>(first_), pixels().size() * 4};
     }
-    [[nodiscard]] inline ImageView view() const noexcept { return {pixels_.data(), width_, height_, width_}; }
+    [[nodiscard]] inline ImageView view() const noexcept { return {first_, width_, height_, width_}; }
 
     void clear(Rgba8 value = {});
     void resize(int width, int height);
@@ -70,8 +81,15 @@ public:
 private:
     int                width_ = 0;
     int                height_ = 0;
-    std::vector<Rgba8> pixels_;
+    Rgba8*             first_ = nullptr;
+    std::vector<Rgba8> own_;  // where they are its own
 };
+
+// Red and blue in each other's place, as most displays keep their pixels, and back: a pixel, these rows of a surface, a row
+// from one place to another.
+[[nodiscard]] constexpr Rgba8 turned(Rgba8 p) noexcept { return {p.b, p.g, p.r, p.a}; }
+void turn_red_and_blue(Surface& surface, int top, int bottom) noexcept;
+void copy_turned(std::span<const Rgba8> from, Rgba8* to) noexcept;
 
 // A picture as bytes to keep: its size, then its pixels in order, runs of one colour each once — an interface's is a tenth of
 // its pixels, and is there again in the time it takes to read. `unpacked`: the same picture; none, the bytes are not one (torn,

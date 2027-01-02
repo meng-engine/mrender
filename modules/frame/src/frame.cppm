@@ -65,6 +65,9 @@ struct FrameOptions {
     // On the CPU: the pictures the layers' external_texture() commands name, as pixels (`CpuOptions::external`).
     // A device's frame is given textures instead (`GpuFrame`'s options).
     std::function<std::optional<mrender::raster::ImageView>(std::uint64_t id)> external;
+    // On the CPU: the target has blue first, as most displays keep their pixels (`CpuOptions::blue_first`): it may be the
+    // memory a window is shown from.
+    bool blue_first = false;
 };
 
 struct LayerReport {
