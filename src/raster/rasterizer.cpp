@@ -216,7 +216,7 @@ void Rasterizer::line(std::int32_t x1, std::int32_t y1, std::int32_t x2, std::in
     }
 }
 
-bool Rasterizer::prepare(const Polygons& polygons, PixelRect clip) {
+bool Rasterizer::prepare(const Polygons& polygons, PixelRect clip, std::int32_t dx, std::int32_t dy) {
     if (polygons.points.empty() || clip.empty()) return false;
     float l = polygons.points[0].x, t = polygons.points[0].y, r = l, b = t;
     for (const Point& p : polygons.points) {
@@ -230,13 +230,13 @@ bool Rasterizer::prepare(const Polygons& polygons, PixelRect clip) {
     subpixels_.resize(2 * polygons.points.size());
     std::int32_t* const subpixels = subpixels_.data();
     for (std::size_t at = 0; at < polygons.points.size(); ++at) {
-        subpixels[2 * at] = to_sub(polygons.points[at].x);
-        subpixels[2 * at + 1] = to_sub(polygons.points[at].y);
+        subpixels[2 * at] = to_sub(polygons.points[at].x) + dx * one;
+        subpixels[2 * at + 1] = to_sub(polygons.points[at].y) + dy * one;
     }
     auto floori = [](float v) { return static_cast<std::int32_t>(std::floor(std::clamp(v, -1e6f, 1e6f))); };
     auto ceili = [](float v) { return static_cast<std::int32_t>(std::ceil(std::clamp(v, -1e6f, 1e6f))); };
-    std::int32_t x0 = std::max(floori(l), clip.x), y0 = std::max(floori(t), clip.y);
-    std::int32_t x1 = std::min(ceili(r), clip.x + clip.width), y1 = std::min(ceili(b), clip.y + clip.height);
+    std::int32_t x0 = std::max(floori(l) + dx, clip.x), y0 = std::max(floori(t) + dy, clip.y);
+    std::int32_t x1 = std::min(ceili(r) + dx, clip.x + clip.width), y1 = std::min(ceili(b) + dy, clip.y + clip.height);
     if (x1 <= x0 || y1 <= y0) return false;
     min_x_ = x0;
     box_y_ = min_y_ = y0;
@@ -303,10 +303,10 @@ void Rasterizer::band(const Polygons& polygons, std::int32_t first_row, std::int
     }
 }
 
-void Rasterizer::rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Coverage& out) {
+void Rasterizer::rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Coverage& out, std::int32_t dx, std::int32_t dy) {
     out.values.clear();
     out.bounds = {};
-    if (!prepare(polygons, clip)) return;
+    if (!prepare(polygons, clip, dx, dy)) return;
     out.bounds = {min_x_, box_y_, width_, box_height_};
     out.values.resize(static_cast<std::size_t>(width_) * box_height_);
     sweep_bands(polygons, rule, [&](std::int32_t y, std::int32_t x, std::int32_t count, std::uint8_t v) {
@@ -314,10 +314,10 @@ void Rasterizer::rasterize(const Polygons& polygons, FillRule rule, PixelRect cl
     });
 }
 
-void Rasterizer::rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Spans& out) {
+void Rasterizer::rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Spans& out, std::int32_t dx, std::int32_t dy) {
     out.runs.clear();
     out.bounds = {};
-    if (!prepare(polygons, clip)) return;
+    if (!prepare(polygons, clip, dx, dy)) return;
     out.bounds = {min_x_, box_y_, width_, box_height_};
     sweep_bands(polygons, rule, [&](std::int32_t y, std::int32_t x, std::int32_t count, std::uint8_t v) {
         if (v == 0) return;
@@ -335,9 +335,10 @@ void Rasterizer::rasterize(const Polygons& polygons, FillRule rule, PixelRect cl
 
 void fill_coverage(PathData path, const Affine& m, FillRule rule, PixelRect clip, Coverage& out) {
     Polygons polys;
-    flatten(path, m, polys);
+    const Apart at = apart(m);
+    flatten(path, at.near, polys);
     Rasterizer r;
-    r.rasterize(polys, rule, clip, out);
+    r.rasterize(polys, rule, clip, out, at.x, at.y);
 }
 
 }  // namespace mrender::raster

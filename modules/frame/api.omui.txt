@@ -23,6 +23,7 @@ namespace mrender {
     Color background = Color::transparent();
     bool clear = true;
     std::span<const RowSpan> rows;
+    Moved moved;
     Parallel* parallel = nullptr;
     std::int32_t rows_per_task = 0;
     std::uint64_t band_work = default_band_work;

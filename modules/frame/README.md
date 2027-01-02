@@ -16,7 +16,7 @@ frame.at(120, 80);   // {layer 1, object 17}: the topmost layer that keeps ids, 
 |---|---|
 | Target | What its owner gives: a surface (`CpuFrame`, drawn by the CPU reference) or a colour target on a device (`GpuFrame`, drawn by the device's renderer; the host presents it or reads it back). The renderer makes no window and knows neither an interface nor a game |
 | Layer | A source of content, in order from the back: a display list with the resources its commands name, its scale and the transform it starts under; `object_ids` keeps which of its objects drew each pixel |
-| Composition | The first layer over the background, each next over what is there: the bytes of the reference renderer drawing each list in turn. Only some rows when the caller knows which changed (`FrameOptions::rows`, a damage tracker's) |
+| Composition | The first layer over the background, each next over what is there: the bytes of the reference renderer drawing each list in turn. Only some rows when the caller knows which changed (`FrameOptions::rows`, a damage tracker's), after the rows it says were only taken elsewhere (`FrameOptions::moved`, of one layer) |
 | Out | The surface itself (shown by its owner); `frame.capture` as a PNG; `CpuFrame::at` and `frame.at` from a pixel back to the layer and its object |
 
 - **A layer's objects are its producer's**: an interface's are its nodes' indices (omui turns one into a node, its ancestors and where each was built: `ui.drew`), a world's its entities'. The frame says which layer and which object; what the object is, its producer says.

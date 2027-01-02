@@ -10,8 +10,21 @@ import mlibs.geom;
 import mrender.raster;
 import mrender.display;
 import :resources;
+import :damage;
 
 namespace mrender {
+
+// Rows of a picture of whatever a pixel is, taken where `moved` has them: from the end they go to, so that none is written before it is read.
+template <class Pixel>
+void move_rows(Pixel* pixels, std::size_t stride, const Moved& moved) {
+    if (!moved) return;
+    const mlibs::geom::PixelRect to = moved.to;
+    for (std::int32_t at = 0; at < to.height; ++at) {
+        const std::int32_t y = moved.down > 0 ? to.y + to.height - 1 - at : to.y + at;
+        const auto         row = [&](std::int32_t of) { return pixels + static_cast<std::size_t>(of) * stride + to.x; };
+        std::memmove(row(y), row(y - moved.down), static_cast<std::size_t>(to.width) * sizeof(Pixel));
+    }
+}
 
 // Where a glyph's mask is asked for and placed: one function for the bands
 // and for the pass that resolves their glyphs first, so both ask the same.
@@ -37,9 +50,10 @@ struct MaskCall {
 };
 
 inline MaskCall mask_call(Point pen, float size, const Affine& m) noexcept {
-    const Point d = m.apply(pen);
+    const auto  at = mrender::raster::apart(m);
+    const Point d = at.near.apply(pen);
     const float ix = std::floor(d.x), iy = std::floor(d.y);
-    return {ix, iy, size * m.a, {d.x - ix, d.y - iy}};
+    return {ix + static_cast<float>(at.x), iy + static_cast<float>(at.y), size * m.a, {d.x - ix, d.y - iy}};
 }
 
 // How glyph i of a command is drawn under the list's transform m (D-68):

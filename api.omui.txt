@@ -398,6 +398,7 @@ namespace mrender::raster {
   void blur(Coverage& coverage, float sigma);
   void blur(Coverage& coverage, float sigma, std::vector<std::uint32_t>& sums, std::vector<std::uint32_t>& passed);
   void rounded_rect_path(PathBuilder& pb, const Rect& r, const CornerRadii& radii);
+  inline constexpr float widest_shadow = 128;
   void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, float blur, float spread, bool inset, const Affine& m, PixelRect scissor, Coverage& out, Polygons& polygons, Rasterizer& rasterizer);
   void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, float blur, float spread, bool inset, const Affine& m, PixelRect scissor, Coverage& out, Polygons& polygons, Rasterizer& rasterizer, ShadowScratch& scratch);
 }
@@ -451,6 +452,7 @@ namespace mrender::raster {
     Sampling sampling = Sampling::linear;
     const Material* material = nullptr;
     Affine transform;
+    std::int32_t x = 0, y = 0;
     float opacity = 1;
     mlibs::memory::View<const WeightedPaint> mix;
     [[nodiscard]] static Paint solid(Color c) noexcept;
@@ -507,6 +509,11 @@ namespace mrender::raster {
     void clear() noexcept;
   };
   using Polygons = mlibs::geom::PathPolylines;
+  struct Apart {
+    Affine near;
+    std::int32_t x = 0, y = 0;
+  };
+  [[nodiscard]] inline Apart apart(const Affine& m) noexcept;
   void flatten(PathData path, const Affine& m, Polygons& out, float tolerance = 1.0f / 32.0f);
   struct Span {
     std::int32_t y = 0;
@@ -523,10 +530,10 @@ namespace mrender::raster {
   std::int32_t dense_coverage_reference(std::int32_t* cells, std::int32_t count, bool even_odd, std::uint8_t* coverage) noexcept;
   class Rasterizer {
     static constexpr std::int32_t piece_slack = 8;
-    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Coverage& out);
-    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Spans& out);
-    template <class Emit> void rasterize_runs(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit);
-    template <class Emit> void rasterize_rows(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit);
+    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Coverage& out, std::int32_t dx = 0, std::int32_t dy = 0);
+    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Spans& out, std::int32_t dx = 0, std::int32_t dy = 0);
+    template <class Emit> void rasterize_runs(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit, std::int32_t dx = 0, std::int32_t dy = 0);
+    template <class Emit> void rasterize_rows(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit, std::int32_t dx = 0, std::int32_t dy = 0);
     static constexpr std::int32_t dense_width = 256;
     static constexpr std::size_t dense_points = 1024;
   };
@@ -724,6 +731,7 @@ namespace mrender {
     bool clear = true;
     Color background = Color::transparent();
     std::span<const RowSpan> rows;
+    Moved moved;
     Parallel* parallel = nullptr;
     std::int32_t rows_per_task = 0;
     std::uint64_t band_work = default_band_work;
@@ -750,6 +758,14 @@ namespace mrender {
     std::int32_t bottom = 0;
     friend constexpr bool operator==(RowSpan a, RowSpan b) noexcept;
   };
+  struct Moved {
+    mlibs::geom::PixelRect to;
+    std::int32_t down = 0;
+    [[nodiscard]] explicit constexpr operator bool() const noexcept;
+    friend constexpr bool operator==(const Moved& a, const Moved& b) noexcept;
+  };
+  void move(mrender::raster::Surface& picture, const Moved& moved);
+  void changed_rows(std::span<const RowSpan> drawn, const Moved& moved, std::vector<RowSpan>& out);
   [[nodiscard]] std::optional<Rect> device_bounds(const Command& command, const Affine& m, GlyphSource* glyphs = nullptr);
   struct LayerExtent {
     std::size_t begin=0, end=0;
@@ -762,10 +778,11 @@ namespace mrender {
     std::span<const LayerExtent> entries() const && = delete;
   };
   class DamageTracker {
-    std::span<const RowSpan> update(const DisplayList& list, std::int32_t width, std::int32_t height, float scale, const Resources& resources = {…});
+    std::span<const RowSpan> update(const DisplayList& list, std::int32_t width, std::int32_t height, float scale, const Resources& resources = {…}, bool moves = false);
     void invalidate() noexcept;
     [[nodiscard]] bool full() const noexcept;
     [[nodiscard]] std::span<const Rect> rects() const noexcept;
+    [[nodiscard]] const Moved& moved() const noexcept;
     [[nodiscard]] Rect drawn(std::uint32_t node) const noexcept;
     std::int32_t merge_gap = 16;
   };

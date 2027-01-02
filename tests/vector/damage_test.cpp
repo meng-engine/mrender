@@ -104,6 +104,34 @@ struct Threads final : render::Parallel {
     }
 };
 
+// A picture kept from list to list, rows of it taken elsewhere where that gives them, against each list drawn whole.
+struct Kept {
+    raster::Surface       picture;
+    render::CpuRenderer   renderer;
+    render::DamageTracker tracker;
+    render::GlyphSource*  glyphs = nullptr;
+    std::size_t           rows = 0;  // drawn for the last one
+
+    Kept(int width, int height) : picture(width, height) {}
+    // Says whether rows were taken.
+    bool next(const render::DisplayList& list, std::string_view what, std::source_location at = std::source_location::current()) {
+        const auto spans = tracker.update(list, picture.width(), picture.height(), 1, {.glyphs = glyphs}, true);
+        rows = 0;
+        for (auto r : spans) rows += static_cast<std::size_t>(r.bottom - r.top);
+        render::CpuOptions how{.object_ids = true, .background = geom::Color::white(), .rows = spans, .moved = tracker.moved()};
+        expect(!spans.empty() || !tracker.moved(), at) << what;
+        if (!spans.empty()) (void)renderer.render(list, picture, {.glyphs = glyphs}, how);
+        raster::Surface     full(picture.width(), picture.height());
+        render::CpuRenderer fresh;
+        (void)fresh.render(list, full, {.glyphs = glyphs}, {.object_ids = true, .background = geom::Color::white()});
+        std::size_t others = 0, others_ids = 0;
+        for (std::size_t i = 0; i < full.pixels().size(); ++i) others += !(full.pixels()[i] == picture.pixels()[i]), others_ids += fresh.object_ids()[i] != renderer.object_ids()[i];
+        expect(others == 0, at) << std::format("{}: {} pixels are others than the whole frame's", what, others);
+        expect(others_ids == 0, at) << std::format("{}: {} pixels are another node's", what, others_ids);
+        return bool(tracker.moved());
+    }
+};
+
 struct Pair {
     raster::Surface     incremental{W, H};
     render::CpuRenderer renderer;
@@ -235,6 +263,195 @@ static UTest cases{"render.damage", [] {
         (void)step({.rows = 9, .leaves_open = true, .clip = 90}, "and that clip narrowed: the parts after it");
         (void)step({.changed = 5, .reach = 6}, "under an effect");
         (void)step({.changed = 6, .reach = 6}, "a part changed under it: what shows is as far as it reaches");
+    };
+
+    "a list that scrolls: its rows are taken, and what came into view is drawn"_test = [] {
+        struct List {
+            float scrolled = 0, frame = 12, corner = 0;
+            int   first = -1, last = -1;    // of the rows there are (a list that has only those in view)
+            int   chosen = -1;
+            bool  thumb = true, badge = false, glass = false;
+            float fading = 1;
+        };
+        const auto draw = [](render::DisplayList& dl, const List& of) {
+            constexpr float row = 26, width = 380, height = 300;
+            const geom::Rect view{20, of.frame, width, height};
+            dl.clear();
+            dl.fill_rect({0, 0, 420, 340}, geom::Color::hex(0xe2e8f0));
+            dl.begin_node(1);
+            dl.box_shadow(view, geom::CornerRadii::all(of.corner), {0, 6}, 18, 0, {0, 0, 0, 0.25f});
+            dl.fill_round_rect(view, geom::CornerRadii::all(of.corner), render::Paint::solid(geom::Color::white()));
+            dl.stroke_round_rect(view, geom::CornerRadii::all(of.corner), 1, render::Paint::solid(geom::Color::hex(0x94a3b8)));
+            dl.push_clip(view, geom::CornerRadii::all(of.corner));
+            if (of.fading < 1) dl.push_layer(of.fading);
+            dl.push_transform(geom::Affine::translate(view.x, view.y - of.scrolled));
+            const int from = std::max(of.first, 0), to = of.last < 0 ? 40 : of.last;
+            for (int at = from; at < to; ++at) {
+                const float y = static_cast<float>(at) * row;
+                dl.begin_node(static_cast<std::uint32_t>(100 + at));
+                if (at % 2) dl.fill_rect({0, y, width, row}, geom::Color::hex(at == of.chosen ? 0xbfdbfe : 0xf1f5f9));
+                dl.fill_round_rect({8.3f, y + 3.4f, 18, 18}, geom::CornerRadii::all(5), render::Paint::solid(geom::Color::hex(0x10b981 + static_cast<std::uint32_t>(at) * 977)));
+                render::Path mark;
+                mark.move_to({40, y + 20}).cubic_to({60.2f, y - 3}, {80, y + 31}, {100.7f, y + 5}).line_to({120, y + 18});
+                dl.stroke_path(mark, {.width = 1.7f}, render::Paint::solid(geom::Color::hex(0x475569)));
+                dl.begin_node(static_cast<std::uint32_t>(1000 + at));
+                dl.push_clip({140, y + 4, 90, 18}, geom::CornerRadii::all(7));
+                const std::array<render::GradientStop, 2> stops{{{0, geom::Color::hex(0xf97316)}, {1, geom::Color::hex(0x7c3aed)}}};
+                render::Paint blend;
+                blend.kind = render::Paint::Kind::gradient, blend.gradient.start = {140, y}, blend.gradient.end = {230.5f, y + 22}, blend.gradient.stops = stops;
+                dl.fill_rect({130, y, 120, 30}, blend);
+                dl.pop_clip();
+                dl.box_shadow({250, y + 6, 60, 12}, geom::CornerRadii::all(4), {0, 2}, 5, 0, {0, 0, 0, 0.4f});
+                dl.end_node();
+                dl.end_node();
+            }
+            dl.pop_transform();
+            if (of.fading < 1) dl.pop_layer();
+            dl.pop_clip();
+            if (of.thumb) dl.fill_round_rect({view.right() - 8, view.y + 4 + of.scrolled * 0.28f, 5, 60}, geom::CornerRadii::all(2.5f), render::Paint::solid({0, 0, 0, 0.4f}));
+            dl.end_node();
+            if (of.badge) {
+                dl.begin_node(2);
+                dl.fill_round_rect({300, 200, 70, 30}, geom::CornerRadii::all(15), render::Paint::solid(geom::Color::hex(0xdc2626, 0.8f)));
+                dl.end_node();
+            }
+            if (of.glass) {
+                dl.begin_node(3);
+                const auto blur = render::effects().find("blur");
+                const std::array params{3.0f};
+                dl.push_layer(1, render::BlendMode::normal, blur.value(), params, {60, 120, 80, 40});
+                dl.fill_rect({60, 120, 80, 40}, geom::Color::hex(0x0ea5e9));
+                dl.pop_layer();
+                dl.end_node();
+            }
+        };
+        render::DisplayList list;
+        const auto run = [&](std::span<const std::pair<List, std::string_view>> steps, std::source_location at = std::source_location::current()) {
+            Kept                     kept(420, 340);
+            std::vector<std::size_t> rows;
+            std::vector<bool>        taken;
+            for (const auto& [of, what] : steps) {
+                draw(list, of);
+                taken.push_back(kept.next(list, what, at)), rows.push_back(kept.rows);
+            }
+            return std::pair(rows, taken);
+        };
+        using Steps = std::vector<std::pair<List, std::string_view>>;
+        {
+            const auto [rows, taken] = run(Steps{{{}, "first"}, {{.scrolled = 20}, "down the list"}, {{.scrolled = 55}, "and on"}, {{.scrolled = 30}, "back"}, {{.scrolled = 30}, "nothing"}, {{.scrolled = 30.5f}, "half a pixel"}});
+            expect(!taken[0] && taken[1] && taken[2] && taken[3] && !taken[4] && !taken[5]);
+            expect(rows[1] < 200) << std::format("{} rows drawn of 300 for 20 that came into view and the thumb", rows[1]);
+            expect(eq(rows[4], std::size_t{0}));
+        }
+        {
+            const auto [rows, taken] = run(Steps{{{.thumb = false}, "no thumb"}, {{.scrolled = 20, .thumb = false}, "20 rows"}, {{.scrolled = 20, .chosen = 5, .thumb = false}, "a row's colour"}, {{.scrolled = 52, .chosen = 7, .thumb = false}, "on, and another row chosen"}});
+            expect(taken[1] && !taken[2] && taken[3]);
+            expect(rows[1] <= 60) << std::format("{} rows drawn for 20", rows[1]);
+            expect(rows[3] <= 32 + 2 * 46 + 16) << std::format("{} rows drawn for 32 and two rows of another colour, whose marks reach over their neighbours", rows[3]);
+        }
+        {   // only the rows in view are there
+            const auto [rows, taken] = run(Steps{{{.first = 0, .last = 13, .thumb = false}, "rows 0 to 12"}, {{.scrolled = 52, .first = 2, .last = 15, .thumb = false}, "rows 2 to 14"}, {{.scrolled = 26, .first = 1, .last = 14, .thumb = false}, "rows 1 to 13"}});
+            expect(taken[1] && taken[2]);
+            expect(rows[1] <= 90) << std::format("{} rows drawn for 52", rows[1]);
+        }
+        (void)run(Steps{{{.corner = 14}, "rounded"}, {{.scrolled = 20, .corner = 14}, "under a rounded clip"}, {{.scrolled = 7, .corner = 14}, "back under it"}});
+        (void)run(Steps{{{.frame = 12.4f}, "a view between pixels"}, {{.scrolled = 20, .frame = 12.4f}, "scrolled"}});
+        (void)run(Steps{{{.badge = true}, "under a badge"}, {{.scrolled = 20, .badge = true}, "which stays"}, {{.scrolled = 50, .badge = true}, "and stays"}, {{.scrolled = 60}, "and goes"}});
+        (void)run(Steps{{{.glass = true}, "under an effect"}, {{.scrolled = 20, .glass = true}, "scrolled"}, {{.scrolled = 40}, "without it"}, {{.scrolled = 50}, "on"}});
+        {
+            const auto [rows, taken] = run(Steps{{{.fading = 0.6f}, "in a layer"}, {{.scrolled = 20, .fading = 0.6f}, "scrolled"}, {{.scrolled = 30, .fading = 0.7f}, "another opacity"}});
+            expect(taken[1] && !taken[2]);
+        }
+        (void)run(Steps{{{}, "one list"}, {{.scrolled = 20, .frame = 20}, "its frame elsewhere too"}, {{.scrolled = 500}, "far on"}, {{.scrolled = 740}, "to the end"}});
+    };
+
+    "pictures of any build, going and changing in any way: each is the whole frame's, byte for byte"_test = [] {
+        // Nodes in nodes with clips, layers and transforms of their own, some of whose contents scroll, some drawn over what is
+        // in them, some of them changed, gone, back or put before others from one picture to the next.
+        struct Item {
+            std::uint32_t    id = 0;
+            geom::Rect       rect;
+            float            corner = 0, scrolled = 0, opacity = 1, shadow = 0, turned = 0;
+            std::uint32_t    colour = 0;
+            int              kind = 0;
+            bool             clips = false, over = false, there = true;
+            std::vector<int> items;
+        };
+        std::size_t taken = 0, pictures = 0;
+        for (std::uint32_t seed = 1; seed <= 30; ++seed) {
+            std::mt19937 random(seed);
+            const auto   upto = [&](int n) { return static_cast<int>(random() % static_cast<std::uint32_t>(n)); };
+            const auto   some = [&](float from, float to) { return upto(3) ? std::round(from + (to - from) * static_cast<float>(upto(1000)) / 1000) : from + (to - from) * static_cast<float>(upto(1000)) / 1000; };
+            std::vector<Item> all(1);
+            all[0] = {.id = 1, .rect = {0, 0, 300, 260}, .colour = 0xf8fafc, .clips = true, .items = {}};
+            const auto make = [&](int in) {
+                Item made;
+                made.id = static_cast<std::uint32_t>(all.size() + 1);
+                const geom::Rect& about = all[static_cast<std::size_t>(in)].rect;
+                made.rect = {some(-10, about.width * 0.5f), some(-20, about.height * 1.5f), some(10, about.width), some(8, upto(3) ? 40 : about.height)};
+                made.corner = upto(3) ? 0 : some(1, 20), made.shadow = upto(6) ? 0 : some(1, 20), made.opacity = upto(6) ? 1 : 0.5f, made.turned = upto(12) ? 0 : 0.2f;
+                made.colour = random() & 0xffffff, made.kind = upto(5), made.clips = upto(4) == 0, made.over = upto(5) == 0;
+                all[static_cast<std::size_t>(in)].items.push_back(static_cast<int>(all.size()));
+                all.push_back(made);
+            };
+            for (int at = 0; at < 40; ++at) make(upto(3) ? 0 : upto(static_cast<int>(all.size())));
+            render::DisplayList list;
+            const auto draw = [&](this auto& self, int at) -> void {
+                const Item& of = all[static_cast<std::size_t>(at)];
+                if (!of.there) return;
+                const geom::Rect own{0, 0, of.rect.width, of.rect.height};
+                list.begin_node(of.id);
+                list.push_transform(geom::Affine::translate(of.rect.x, of.rect.y));
+                if (of.turned != 0) list.push_transform(render::rotate(of.turned));
+                if (of.opacity < 1) list.push_layer(of.opacity);
+                if (of.shadow > 0) list.box_shadow(own, geom::CornerRadii::all(of.corner), {0, 3}, of.shadow, 0, {0, 0, 0, 0.3f});
+                const std::array<render::GradientStop, 2> stops{{{0, geom::Color::hex(of.colour)}, {1, geom::Color::hex(of.colour ^ 0xffffff)}}};
+                render::Paint blend;
+                blend.kind = render::Paint::Kind::gradient, blend.gradient.end = {own.width, own.height}, blend.gradient.stops = stops;
+                render::Path wave;
+                wave.move_to({0, own.height}).cubic_to({own.width * 0.3f, -own.height}, {own.width * 0.7f, 2 * own.height}, {own.width, 0}).line_to({own.width, own.height});
+                const render::Paint ink = render::Paint::solid(geom::Color::hex(of.colour, of.kind == 3 ? 0.5f : 1));
+                switch (of.kind) {
+                    case 0: list.fill_rect(own, ink); break;
+                    case 1: list.fill_round_rect(own, geom::CornerRadii::all(of.corner), ink); break;
+                    case 2: list.fill_path(wave, geom::FillRule::nonzero, ink); break;
+                    case 3: list.fill_round_rect(own, geom::CornerRadii::all(of.corner), ink), list.stroke_round_rect(own, geom::CornerRadii::all(of.corner), 1.5f, render::Paint::solid(geom::Color::hex(0x334155))); break;
+                    default: list.fill_rect(own, blend); break;
+                }
+                if (of.clips) list.push_clip(own, geom::CornerRadii::all(of.corner));
+                list.push_transform(geom::Affine::translate(0, -of.scrolled));
+                for (const int each : of.items) self(each);
+                list.pop_transform();
+                if (of.clips) list.pop_clip();
+                if (of.over) list.fill_round_rect({own.width - 7, own.height * 0.2f, 5, own.height * 0.4f}, geom::CornerRadii::all(2), render::Paint::solid({0, 0, 0, 0.5f}));
+                if (of.opacity < 1) list.pop_layer();
+                if (of.turned != 0) list.pop_transform();
+                list.pop_transform();
+                list.end_node();
+            };
+            Kept kept(300, 260);
+            for (int step = 0; step < 14; ++step) {
+                // Mostly the page scrolls; sometimes something in it, and sometimes something else happens as well.
+                if (upto(4)) all[0].scrolled = std::max(0.0f, all[0].scrolled + some(-60, 90));
+                else all[static_cast<std::size_t>(upto(static_cast<int>(all.size())))].scrolled += some(-20, 30);
+                for (int more = upto(3); more-- > 0;) {
+                    Item& other = all[static_cast<std::size_t>(1 + upto(static_cast<int>(all.size()) - 1))];
+                    switch (upto(7)) {
+                        case 0: other.there = !other.there; break;
+                        case 1: other.colour = random() & 0xffffff; break;
+                        case 2: other.rect.y += some(-30, 30); break;
+                        case 3: other.opacity = other.opacity < 1 ? 1 : 0.4f; break;
+                        case 4: other.clips = !other.clips; break;
+                        case 5: make(0); break;
+                        default: std::ranges::shuffle(all[0].items, random); break;
+                    }
+                }
+                list.clear();
+                draw(0);
+                taken += kept.next(list, std::format("build {}, picture {}", seed, step)), ++pictures;
+            }
+        }
+        expect(taken > pictures / 8) << std::format("rows were taken in {} of {} pictures", taken, pictures);
     };
 
     "a run given with an id and a revision: the same where both are, drawn again where one is another"_test = [] {

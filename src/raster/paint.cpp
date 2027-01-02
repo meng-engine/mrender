@@ -478,6 +478,7 @@ void Shader::shade(int x, int y, int count, Rgba8* out) const {
         std::fill_n(out, count, Rgba8{});
         return;
     }
+    x -= paint_->x, y -= paint_->y;
     float py = static_cast<float>(y) + 0.5f;
     if (material_ || paint_->kind == Paint::Kind::image_mask) {
         for (int i = 0; i < count; ++i) out[i] = shaded_at(static_cast<float>(x + i) + 0.5f, py);
@@ -573,6 +574,7 @@ bool MixShader::reset(const Paint& paint) {
     for (std::size_t i = 0; i < paint.mix.size(); ++i) {
         paints_[i] = paint.mix[i].paint;
         paints_[i].transform = paint.transform * paints_[i].transform;
+        paints_[i].x += paint.x, paints_[i].y += paint.y;
         weights_[i] = static_cast<float>(paint.mix[i].weight / total);
         shaders_.emplace_back(paints_[i]);
         solid_ = solid_ && shaders_.back().solid();

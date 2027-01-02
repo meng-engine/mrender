@@ -119,7 +119,7 @@ UTest cases{"mrender.text", [] {
             expect(mlibs::image::save_png(scratch_dir("text") / "glyph-styles.png", v).has_value());
         }
         // Pinned for every platform: rotated glyphs go through the fixed-point rasterizer.
-        expect(eq(std::format("{:016x}", turned.hash()), std::string("dd0a611f25d4ddce")));
+        expect(eq(std::format("{:016x}", turned.hash()), std::string("c6786b4115b821e3")));
         // The styled command's bounds hold every pixel it drew (damage stays exact).
         render::DisplayList dl;
         styled(dl, [](const render::Glyph& g) {
