@@ -52,6 +52,7 @@ const FrameReport& CpuFrame::render(std::span<const FrameLayer> layers, raster::
         how.clear = options.clear && index == 0;
         how.background = options.background;
         how.rows = options.rows;
+        if (layers.size() == 1) how.moved = options.moved;
         how.parallel = options.parallel;
         how.rows_per_task = options.rows_per_task;
         how.band_work = options.band_work;

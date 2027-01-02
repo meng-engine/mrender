@@ -89,6 +89,9 @@ struct Paint {
     const Material* material = nullptr;  // lit (image and image_mask); none: as before
 
     Affine transform;  // paint space to device space
+    // The whole pixels that is taken by after it (:rasterizer, Apart): a pixel's colour is worked out from its place in
+    // the paint, the same wherever whole pixels take it.
+    std::int32_t x = 0, y = 0;
     float  opacity = 1;
     // Flat leaf shaders, never recursive. Not a std::span: WeightedPaint is
     // incomplete here (mlibs::memory::View).

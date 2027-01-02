@@ -367,6 +367,8 @@ RenderReport CpuRenderer::render(const DisplayList& list, mrender::raster::Surfa
     d.ids_on = options.object_ids;
     const std::size_t pixels = static_cast<std::size_t>(target.width()) * static_cast<std::size_t>(target.height());
     if (options.object_ids && d.ids.size() != pixels) d.ids.assign(pixels, 0);
+    move(target, options.moved);
+    if (options.object_ids) move_rows(d.ids.data(), static_cast<std::size_t>(target.width()), options.moved);
 
     // The rows to draw (in `tasks`), and how they are shared out (`task_ends`): with rows_per_task, a band of at most
     // that many rows each; otherwise cut where the frame's estimated work divides evenly (estimate_work).
@@ -714,7 +716,10 @@ void CpuRenderer::draw(Scratch& sc, const DisplayList& list, mrender::raster::Su
     // The paint's own transform is in logical space; the device needs it after the current matrix.
     auto device_paint = [&](const Paint& p) {
         mrender::raster::Paint rp = paints.convert(p, res, report);
-        if (rp.kind != mrender::raster::Paint::Kind::solid) rp.transform = m() * rp.transform;
+        if (rp.kind != mrender::raster::Paint::Kind::solid) {
+            const auto at = mrender::raster::apart(m());
+            rp.transform = at.near * rp.transform, rp.x = at.x, rp.y = at.y;
+        }
         if (fold >= 0) rp.color.a *= fold;
         return rp;
     };
@@ -797,11 +802,11 @@ void CpuRenderer::draw(Scratch& sc, const DisplayList& list, mrender::raster::Su
             [&](const auto& c) {
                 using T = std::decay_t<decltype(c)>;
                 if constexpr (std::same_as<T, FillRect>) {
-                    canvas.fill_rect(placed(c, m()).rect, device_paint(c.paint), m());
+                    canvas.fill_rect(placed(c, mrender::raster::apart(m()).near).rect, device_paint(c.paint), m());
                 } else if constexpr (std::same_as<T, FillRoundRect>) {
                     canvas.fill_round_rect(c.rect, c.radii, device_paint(c.paint), m());
                 } else if constexpr (std::same_as<T, StrokeRoundRect>) {
-                    const StrokeRoundRect stroke = placed(c, m());
+                    const StrokeRoundRect stroke = placed(c, mrender::raster::apart(m()).near);
                     if (!(stroke.width > 0)) return;
                     const Ring ring = stroke_ring(stroke.rect, stroke.radii, stroke.width);
                     sc.path.clear();

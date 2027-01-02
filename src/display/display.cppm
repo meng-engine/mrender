@@ -348,7 +348,8 @@ struct EndPart {};
 
 // The stroke as drawn under `m` (device pixels): as given unless aligned to the device; aligned only under a
 // transform that keeps the axes and scales them alike (a rotated or skewed one draws it as given, a zero width
-// as one device pixel). The CPU, the GPU, the damage and the SVG writer all draw this.
+// as one device pixel). The CPU, the GPU, the damage and the SVG writer all draw this. Of where `m` puts it only the fraction of
+// a pixel counts.
 [[nodiscard]] StrokeRoundRect placed(const StrokeRoundRect& stroke, const Affine& m) noexcept;
 [[nodiscard]] FillRect placed(const FillRect& fill, const Affine& m) noexcept;
 

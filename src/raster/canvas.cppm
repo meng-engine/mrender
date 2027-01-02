@@ -140,9 +140,9 @@ private:
     void composite(const Coverage& coverage, const Paint& paint, int dx = 0, int dy = 0);
     void composite(const Spans& spans, const Paint& paint);
     // polygons_ rasterised and composited a run at a time (fill_path, stroke_path).
-    template<class Shading> void composite_runs(FillRule rule, const Shading& shader);
-    void composite_runs(FillRule rule, const Paint& paint);
-    void fill_solid_rect(const Rect& device, Rgba8 color);
+    template<class Shading> void composite_runs(FillRule rule, const Shading& shader, std::int32_t dx, std::int32_t dy);
+    void composite_runs(FillRule rule, const Paint& paint, std::int32_t dx, std::int32_t dy);
+    void fill_solid_rect(const Rect& device, std::int32_t dx, std::int32_t dy, Rgba8 color);
     void push_mask(const Coverage& coverage);
 
     Surface*                   base_;
@@ -181,7 +181,10 @@ void blur(Coverage& coverage, float sigma, std::vector<std::uint32_t>& sums, std
 // fills, clips and shadows draw it.
 void rounded_rect_path(PathBuilder& pb, const Rect& r, const CornerRadii& radii);
 
-// The coverage of a CSS box shadow (σ = blur / 2; past 128 pixels made in a
+// The widest shadow (σ, in pixels) that is made at the picture's own size. Whole pixels take such a one, byte for byte.
+inline constexpr float widest_shadow = 128;
+
+// The coverage of a CSS box shadow (σ = blur / 2; past `widest_shadow` made in a
 // smaller picture and laid out, so its cost follows `scissor` alone): what Canvas::box_shadow
 // composites, for a renderer that composites elsewhere (the GPU). The
 // shadow is cut to `scissor` as a canvas's clip would; `polygons`,

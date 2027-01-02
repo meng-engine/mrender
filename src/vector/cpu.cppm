@@ -106,6 +106,8 @@ struct CpuOptions {
     // Only these rows (sorted, not overlapping), over what the surface holds;
     // empty: the whole surface.
     std::span<const RowSpan> rows;
+    // Rows the surface holds taken elsewhere in it before any is drawn (DamageTracker::moved), with their object ids.
+    Moved moved;
     // Bands drawn at the same time, cut where the frame's work divides evenly:
     // the rows to draw and the commands over them are known before any is
     // drawn, so a band is about `band_work` of it (a pixel written once is a

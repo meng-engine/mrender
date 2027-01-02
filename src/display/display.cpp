@@ -280,6 +280,8 @@ std::optional<float> axis_scale(const Affine& m) noexcept {
     if (m.b != 0 || m.c != 0 || !(scale > 0) || std::abs(m.d) != scale || !std::isfinite(scale)) return std::nullopt;
     return scale;
 }
+// Of a place, what is not whole pixels: edges are put on pixels the same wherever whole pixels take them.
+float within_pixel(float v) noexcept { return std::abs(v) < (1 << 22) ? v - std::floor(v) : v; }
 }  // namespace
 
 FillRect placed(const FillRect& fill, const Affine& m) noexcept {
@@ -294,8 +296,8 @@ FillRect placed(const FillRect& fill, const Affine& m) noexcept {
         const float first = (low - offset) / factor, second = (high - offset) / factor;
         return std::pair{std::min(first, second), std::abs(second - first)};
     };
-    const auto [x, width] = axis(fill.rect.x, fill.rect.right(), m.a, m.e);
-    const auto [y, height] = axis(fill.rect.y, fill.rect.bottom(), m.d, m.f);
+    const auto [x, width] = axis(fill.rect.x, fill.rect.right(), m.a, within_pixel(m.e));
+    const auto [y, height] = axis(fill.rect.y, fill.rect.bottom(), m.d, within_pixel(m.f));
     out.rect = {x, y, width, height};
     return out;
 }
@@ -324,8 +326,8 @@ StrokeRoundRect placed(const StrokeRoundRect& stroke, const Affine& m) noexcept 
         const float first = (low - offset) / factor, second = (high - offset) / factor;
         return std::pair{std::min(first, second), std::abs(second - first)};
     };
-    const auto [x, width] = axis(stroke.rect.x, stroke.rect.right(), m.a, m.e);
-    const auto [y, height] = axis(stroke.rect.y, stroke.rect.bottom(), m.d, m.f);
+    const auto [x, width] = axis(stroke.rect.x, stroke.rect.right(), m.a, within_pixel(m.e));
+    const auto [y, height] = axis(stroke.rect.y, stroke.rect.bottom(), m.d, within_pixel(m.f));
     out.rect = {x, y, width, height};
     out.width = device_width / scale;
     return out;

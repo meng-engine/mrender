@@ -16,12 +16,12 @@ PixelRect intersect(PixelRect a, PixelRect b) {
 
 // Exact analytic coverage of an axis-aligned rectangle (the fast path of UI
 // backgrounds): per-column × per-row coverage of the fractional edges;
-// `cols` holds each column's (the caller's, kept).
-void rect_coverage(const Rect& r, PixelRect clip, Coverage& out, std::vector<std::uint32_t>& cols) {
+// `cols` holds each column's (the caller's, kept). `dx`, `dy`: whole pixels it lies further (Apart).
+void rect_coverage(const Rect& r, std::int32_t dx, std::int32_t dy, PixelRect clip, Coverage& out, std::vector<std::uint32_t>& cols) {
     out.values.clear();
     out.bounds = {};
-    auto sub = [](float v) { return static_cast<std::int64_t>(std::floor(static_cast<double>(v) * 256.0 + 0.5)); };
-    std::int64_t l = sub(r.x), t = sub(r.y), rr = sub(r.right()), b = sub(r.bottom());
+    auto sub = [](float v, std::int32_t whole) { return static_cast<std::int64_t>(std::floor(static_cast<double>(v) * 256.0 + 0.5)) + std::int64_t{whole} * 256; };
+    std::int64_t l = sub(r.x, dx), t = sub(r.y, dy), rr = sub(r.right(), dx), b = sub(r.bottom(), dy);
     if (rr <= l || b <= t) return;
     std::int32_t x0 = static_cast<std::int32_t>(l >> 8), y0 = static_cast<std::int32_t>(t >> 8);
     std::int32_t x1 = static_cast<std::int32_t>((rr + 255) >> 8), y1 = static_cast<std::int32_t>((b + 255) >> 8);
@@ -327,7 +327,7 @@ void Canvas::composite(const Spans& spans, const Paint& paint) {
 }
 
 template<class Shading>
-void Canvas::composite_runs(FillRule rule, const Shading& shader) {
+void Canvas::composite_runs(FillRule rule, const Shading& shader, std::int32_t dx, std::int32_t dy) {
     // composite(Spans)'s arithmetic, a run as the rasteriser gives it: nothing
     // kept between the sweep and the pixels.
     const Clip& c = clip();
@@ -360,7 +360,7 @@ void Canvas::composite_runs(FillRule rule, const Shading& shader) {
             if (id)
                 for (std::int32_t i = 0; i < n; ++i)
                     if (coverage[i] >= 128) id[i] = object_id_;
-        });
+        }, dx, dy);
         return;
     }
     rasterizer_.rasterize_runs(polygons_, rule, box, [&](std::int32_t y, std::int32_t x, std::int32_t length, std::uint8_t value) {
@@ -407,47 +407,51 @@ void Canvas::composite_runs(FillRule rule, const Shading& shader) {
             return;
         }
         if (id && k >= 128) std::fill_n(id, n, object_id_);
-    });
+    }, dx, dy);
 }
 
-void Canvas::composite_runs(FillRule rule, const Paint& paint) {
-    if (paint.kind == Paint::Kind::solid) { composite_runs(rule, SolidShading(paint)); return; }
-    if (paint.kind != Paint::Kind::mix) { composite_runs(rule, Shader(paint)); return; }
+void Canvas::composite_runs(FillRule rule, const Paint& paint, std::int32_t dx, std::int32_t dy) {
+    if (paint.kind == Paint::Kind::solid) { composite_runs(rule, SolidShading(paint), dx, dy); return; }
+    if (paint.kind != Paint::Kind::mix) { composite_runs(rule, Shader(paint), dx, dy); return; }
     if (!mix_shader_) mix_shader_ = std::make_unique<MixShader>();
-    if (mix_shader_->reset(paint)) composite_runs(rule, *mix_shader_);
+    if (mix_shader_->reset(paint)) composite_runs(rule, *mix_shader_, dx, dy);
 }
 
 void Canvas::fill_path(PathData path, FillRule rule, const Paint& paint, const Affine& m) {
     polygons_.clear();
-    flatten(path, m, polygons_);
-    composite_runs(rule, paint);
+    const Apart at = apart(m);
+    flatten(path, at.near, polygons_);
+    composite_runs(rule, paint, at.x, at.y);
 }
 
 void Canvas::stroke_path(PathData path, const Stroke& stroke, const Paint& paint, const Affine& m) {
     polygons_.clear();
     // Made for the whole target, whatever rows of it are drawn now: a band has the pixels the whole has.
-    stroke_outline(path, m, stroke, polygons_, stroke_, PixelRect{0, 0, base_->width(), base_->height()});
-    composite_runs(FillRule::nonzero, paint);
+    const Apart at = apart(m);
+    stroke_outline(path, at.near, stroke, polygons_, stroke_, PixelRect{-at.x, -at.y, base_->width(), base_->height()});
+    composite_runs(FillRule::nonzero, paint, at.x, at.y);
 }
 
 void Canvas::fill_rect(const Rect& r, const Paint& paint, const Affine& m) {
     if (m.translation_only() || (m.b == 0 && m.c == 0)) {
+        const Apart at = apart(m);
+        const Rect  device = at.near.map(r);
         if (paint.kind == Paint::Kind::mix) {
-            rect_coverage(m.map(r), clip().scissor, coverage_, columns_);
+            rect_coverage(device, at.x, at.y, clip().scissor, coverage_, columns_);
             composite(coverage_, paint); return;
         }
         if (paint.kind == Paint::Kind::solid) {
             const SolidShading solid(paint);
             if (!clip().mask) {
-                fill_solid_rect(m.map(r), solid.solid_color());
+                fill_solid_rect(device, at.x, at.y, solid.solid_color());
                 return;
             }
-            rect_coverage(m.map(r), clip().scissor, coverage_, columns_);
+            rect_coverage(device, at.x, at.y, clip().scissor, coverage_, columns_);
             composite(coverage_, solid);
             return;
         }
         const Shader shader(paint);
-        rect_coverage(m.map(r), clip().scissor, coverage_, columns_);
+        rect_coverage(device, at.x, at.y, clip().scissor, coverage_, columns_);
         composite(coverage_, shader);
         return;
     }
@@ -460,10 +464,10 @@ void Canvas::fill_rect(const Rect& r, const Paint& paint, const Affine& m) {
 // sub-pixel edges, the same coverage per pixel ((column · row + 128) >> 8),
 // the same blending — without the coverage buffer; a fully covered run of an
 // opaque colour is a fill.
-void Canvas::fill_solid_rect(const Rect& r, Rgba8 sc) {
+void Canvas::fill_solid_rect(const Rect& r, std::int32_t dx, std::int32_t dy, Rgba8 sc) {
     if (sc == Rgba8{}) return;
-    auto sub = [](float v) { return static_cast<std::int64_t>(std::floor(static_cast<double>(v) * 256.0 + 0.5)); };
-    const std::int64_t l = sub(r.x), t = sub(r.y), rr = sub(r.right()), b = sub(r.bottom());
+    auto sub = [](float v, std::int32_t whole) { return static_cast<std::int64_t>(std::floor(static_cast<double>(v) * 256.0 + 0.5)) + std::int64_t{whole} * 256; };
+    const std::int64_t l = sub(r.x, dx), t = sub(r.y, dy), rr = sub(r.right(), dx), b = sub(r.bottom(), dy);
     if (rr <= l || b <= t) return;
     const auto x0 = static_cast<std::int32_t>(l >> 8), y0 = static_cast<std::int32_t>(t >> 8);
     const auto x1 = static_cast<std::int32_t>((rr + 255) >> 8), y1 = static_cast<std::int32_t>((b + 255) >> 8);
@@ -532,7 +536,9 @@ void Canvas::draw_image(const ImageView& image, const Rect& source, const Rect& 
     p.sampling = sampling;
     p.color = Color::white();
     p.opacity = opacity;
-    p.transform = m * Affine::translate(dest.x, dest.y) *
+    const Apart at = apart(m);
+    p.x = at.x, p.y = at.y;
+    p.transform = at.near * Affine::translate(dest.x, dest.y) *
                   Affine::scale(dest.width / source.width, dest.height / source.height) *
                   Affine::translate(-source.x, -source.y);
     fill_rect(dest, p, m);
@@ -607,19 +613,18 @@ void blur(Coverage& c, float sigma, std::vector<std::uint32_t>& buf, std::vector
 
 namespace {
 
-// Where a shadow is blurred. A blur of up to `widest` pixels is made at the picture's own size. A wider one has no
+// Where a shadow is blurred. A blur of up to `widest_shadow` pixels is made at the picture's own size. A wider one has no
 // detail a pixel of a smaller picture does not hold: it is made at a half, a quarter, … and laid out again, so what a
 // shadow takes is bounded by the view however wide its blur. The smaller picture's grid begins at the target's
 // origin: a band of rows has the pixels the whole has.
 struct Softened {
-    static constexpr float widest = 128;
     float     sigma;      // the blur, in the pixels it is made in
     float     scale = 1;  // of a pixel there by one of the target's
     Affine    map;
     PixelRect view;
 
     Softened(float pixels, const Affine& m, PixelRect seen) : sigma(pixels), map(m), view(seen) {
-        while (sigma > widest) sigma /= 2, scale /= 2;
+        while (sigma > widest_shadow) sigma /= 2, scale /= 2;
         if (scale == 1) return;
         map = Affine::scale(scale, scale) * m;
         const auto low = [&](std::int32_t edge) { return static_cast<std::int32_t>(std::floor(static_cast<double>(edge) * scale)) - 1; };
@@ -790,8 +795,13 @@ void box_shadow_coverage(const Rect& r, const CornerRadii& radii, Point offset, 
 
 void Canvas::box_shadow(const Rect& r, const CornerRadii& radii, Point offset, float blur_radius, float spread,
                         Color color, bool inset, const Affine& m) {
-    box_shadow_coverage(r, radii, offset, blur_radius, spread, inset, m, clip().scissor, shadow_, polygons_, rasterizer_, shadow_scratch_);
-    if (!shadow_.empty()) composite(shadow_, SolidShading(Paint::solid(color)));
+    // A shadow is made where its transform's fraction of a pixel puts it and laid by the whole pixels, as a shape is;
+    // one made smaller (Softened) has its grid at the target's origin, and is made in its place.
+    const Apart at = blur_radius / 2 * m.max_scale() > widest_shadow ? Apart{m} : apart(m);
+    PixelRect seen = clip().scissor;
+    seen.x -= at.x, seen.y -= at.y;
+    box_shadow_coverage(r, radii, offset, blur_radius, spread, inset, at.near, seen, shadow_, polygons_, rasterizer_, shadow_scratch_);
+    if (!shadow_.empty()) composite(shadow_, SolidShading(Paint::solid(color)), at.x, at.y);
 }
 
 void Canvas::push_mask(const Coverage& coverage) {
@@ -810,19 +820,20 @@ void Canvas::push_mask(const Coverage& coverage) {
 }
 
 void Canvas::push_clip_rect(const Rect& r, const Affine& m) {
-    Rect d = m.map(r);
+    const Apart at = apart(m);
+    Rect d = at.near.map(r);
     bool axis_aligned = m.b == 0 && m.c == 0;
     // A rectangle on pixel edges is a scissor; anything else becomes a mask.
     bool on_pixels = d.x == std::floor(d.x) && d.y == std::floor(d.y) && d.right() == std::floor(d.right()) &&
                      d.bottom() == std::floor(d.bottom());
     if (axis_aligned && on_pixels) {
-        PixelRect s{static_cast<std::int32_t>(d.x), static_cast<std::int32_t>(d.y), static_cast<std::int32_t>(d.width),
+        PixelRect s{static_cast<std::int32_t>(d.x) + at.x, static_cast<std::int32_t>(d.y) + at.y, static_cast<std::int32_t>(d.width),
                     static_cast<std::int32_t>(d.height)};
         clips_.push_back({intersect(clip().scissor, s), clip().mask});
         return;
     }
     if (axis_aligned) {
-        rect_coverage(d, clip().scissor, scratch_, columns_);
+        rect_coverage(d, at.x, at.y, clip().scissor, scratch_, columns_);
         push_mask(scratch_);
         return;
     }
@@ -840,8 +851,9 @@ void Canvas::push_clip_round_rect(const Rect& r, const CornerRadii& radii, const
 
 void Canvas::push_clip_path(PathData path, FillRule rule, const Affine& m) {
     polygons_.clear();
-    flatten(path, m, polygons_);
-    rasterizer_.rasterize(polygons_, rule, clip().scissor, scratch_);
+    const Apart at = apart(m);
+    flatten(path, at.near, polygons_);
+    rasterizer_.rasterize(polygons_, rule, clip().scissor, scratch_, at.x, at.y);
     if (scratch_.empty()) {
         clips_.push_back({{0, 0, 0, 0}, nullptr});
         return;

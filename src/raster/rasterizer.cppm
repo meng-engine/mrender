@@ -44,6 +44,25 @@ private:
 
 using Polygons = mlibs::geom::PathPolylines;
 
+// Whole pixels, and the transform without them, its fraction of a pixel to 1/1024: finer than the 1/256 a shape's points are kept to. A shape is
+// found by the second, and laid where the first says: taken by whole pixels it has the same bytes, wherever it is (a float
+// keeps fewer fractions of a pixel the further out it is, and two sums that are the same place are not the same number).
+struct Apart {
+    Affine       near;
+    std::int32_t x = 0, y = 0;
+};
+[[nodiscard]] inline Apart apart(const Affine& m) noexcept {
+    constexpr float furthest = 1 << 22;
+    Apart out{m};
+    if (!(std::abs(m.e) < furthest) || !(std::abs(m.f) < furthest)) return out;
+    const auto split = [](float at, std::int32_t& whole, float& fraction) {
+        const auto parts = static_cast<std::int64_t>(std::floor(static_cast<double>(at) * 1024.0 + 0.5));
+        whole = static_cast<std::int32_t>(parts >> 10), fraction = static_cast<float>(parts & 1023) / 1024.0f;
+    };
+    split(m.e, out.x, out.near.e), split(m.f, out.y, out.near.f);
+    return out;
+}
+
 // Curves become line segments within `tolerance` device pixels. The default,
 // 1/32 pixel, keeps the area lost to chords below 0.1% at UI sizes, so curved
 // edges anti-alias like the exact curve.
@@ -86,15 +105,16 @@ std::int32_t dense_coverage_reference(std::int32_t* cells, std::int32_t count, b
 class Rasterizer {
 public:
     static constexpr std::int32_t piece_slack = 8;  // rasterize_rows's `values`: bytes readable past a piece's last
-    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Coverage& out);
-    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Spans& out);
+    // `dx`, `dy`: whole pixels the polygons lie further right and down than they say (Apart).
+    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Coverage& out, std::int32_t dx = 0, std::int32_t dy = 0);
+    void rasterize(const Polygons& polygons, FillRule rule, PixelRect clip, Spans& out, std::int32_t dx = 0, std::int32_t dy = 0);
     // The same runs as Spans holds, given one by one to emit(row, column,
     // count, value) in device pixels (value 1…255; runs of 0 left out) —
     // for a caller that composites a run as it comes rather than keep them.
     // Adjacent runs of one value may come apart: what each pixel gets is the same.
     template <class Emit>
-    void rasterize_runs(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit) {
-        if (!prepare(polygons, clip)) return;
+    void rasterize_runs(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit, std::int32_t dx = 0, std::int32_t dy = 0) {
+        if (!prepare(polygons, clip, dx, dy)) return;
         sweep_bands(polygons, rule, [&](std::int32_t y, std::int32_t x, std::int32_t count, std::uint8_t v) {
             if (v != 0) emit(y + min_y_, x + min_x_, count, v);
         });
@@ -109,8 +129,8 @@ public:
     // is one piece from its first cell to its last, its inside and any
     // pixels of 0 among them.
     template <class Emit>
-    void rasterize_rows(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit) {
-        if (!prepare(polygons, clip)) return;
+    void rasterize_rows(const Polygons& polygons, FillRule rule, PixelRect clip, Emit&& emit, std::int32_t dx = 0, std::int32_t dy = 0) {
+        if (!prepare(polygons, clip, dx, dy)) return;
         const std::int32_t step = band_rows();
         if (row_pieces_.size() < static_cast<std::size_t>(width_ + piece_slack)) row_pieces_.resize(static_cast<std::size_t>(width_ + piece_slack));
         // A narrow shape of few edges: each row's cells to coverage at once (dense_coverage).
@@ -250,7 +270,7 @@ private:
         std::int32_t cover = 0, area = 0;
     };
     // The box the polygons cover inside the clip; false: nothing to cover.
-    bool prepare(const Polygons& polygons, PixelRect clip);
+    bool prepare(const Polygons& polygons, PixelRect clip, std::int32_t dx, std::int32_t dy);
     // The box a band of rows at a time — as many as 2^20 cells hold — each
     // band's cells made (band) and swept: a band renders as the whole would
     // (an edge's rows outside it are skipped, not cut).
