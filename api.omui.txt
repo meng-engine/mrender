@@ -581,6 +581,13 @@ namespace mrender::raster {
   class Surface {
     Surface() = default;
     Surface(int width, int height);
+    [[nodiscard]] static Surface over(std::span<Rgba8> pixels, int width, int height);
+    [[nodiscard]] static Surface rows_over(std::span<Rgba8> pixels, int width, int height, int top);
+    Surface(const Surface& other);
+    Surface& operator=(const Surface& other);
+    Surface(Surface&& other) noexcept;
+    Surface& operator=(Surface&& other) noexcept;
+    ~Surface() = default;
     [[nodiscard]] inline int width() const noexcept;
     [[nodiscard]] inline int height() const noexcept;
     [[nodiscard]] inline Rgba8* row(int y) noexcept;
@@ -595,6 +602,9 @@ namespace mrender::raster {
     void resize(int width, int height);
     [[nodiscard]] std::uint64_t hash() const noexcept;
   };
+  [[nodiscard]] constexpr Rgba8 turned(Rgba8 p) noexcept;
+  void turn_red_and_blue(Surface& surface, int top, int bottom) noexcept;
+  void copy_turned(std::span<const Rgba8> from, Rgba8* to) noexcept;
   [[nodiscard]] std::string packed(const Surface& picture);
   [[nodiscard]] std::optional<Surface> unpacked(std::string_view bytes, std::size_t most = std::size_t{…} << 26);
   struct ChangedRegion {
@@ -721,6 +731,7 @@ namespace mrender {
     std::optional<Affine> transform;
     std::optional<float> effect_scale;
     std::function<std::optional<mrender::raster::ImageView>(std::uint64_t id)> external;
+    bool blue_first = false;
   };
   class CpuRenderer {
     CpuRenderer();

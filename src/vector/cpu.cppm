@@ -130,6 +130,10 @@ struct CpuOptions {
     // command's rectangle. None, or one it does not know: the command is skipped and counted. The pixels are
     // the caller's, alive while the frame is drawn; with `parallel` it is asked from several threads.
     std::function<std::optional<mrender::raster::ImageView>(std::uint64_t id)> external;
+    // The surface has blue first (B G R A), as most displays keep their pixels: it may be the memory a window is shown from,
+    // which others read meanwhile. A band is drawn in memory of its thread's own, as much as its cache holds, where a pixel may be
+    // written again and again, and goes to the surface once, turned on its way. The picture is the one without it, turned.
+    bool blue_first = false;
 };
 
 class CpuRenderer {
@@ -157,6 +161,8 @@ private:
     struct Impl;
     void draw(Scratch& scratch, const DisplayList& list, mrender::raster::Surface& target, const Resources& resources, const CpuOptions& options,
               RowSpan band, bool whole, RenderReport& report);
+    void draw_to(Scratch& scratch, const DisplayList& list, mrender::raster::Surface& target, const Resources& resources, const CpuOptions& options,
+                 RowSpan band, bool whole, std::int32_t most, RenderReport& report);
     void prepare_effects(const DisplayList& list, const mrender::raster::Surface& target, const Resources& resources, const CpuOptions& options,
                          RenderReport& report);
     void share_out(const DisplayList& list, const mrender::raster::Surface& target, const CpuOptions& options, RenderReport& report);

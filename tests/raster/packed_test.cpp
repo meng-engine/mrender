@@ -15,6 +15,36 @@ bool same(const raster::Surface& one, const std::optional<raster::Surface>& othe
 
 }  // namespace
 
+static UTest over{"raster.surface", [] {
+    "a surface over another's pixels draws there; a copy of it, and it once it is given another size, have their own"_test = [] {
+        std::vector<raster::Rgba8> memory(12);
+        auto there = raster::Surface::over(memory, 4, 3);
+        expect(there.width() == 4 && there.height() == 3 && there.pixels().data() == memory.data());
+        there.at(1, 2) = {9, 8, 7, 255};
+        expect(memory[9] == raster::Rgba8{9, 8, 7, 255});
+        auto copy = there;
+        copy.at(1, 2) = {1, 1, 1, 1};
+        expect(memory[9] == raster::Rgba8{9, 8, 7, 255} && copy.pixels().data() != memory.data());
+        auto moved = std::move(there);
+        expect(moved.pixels().data() == memory.data() && there.width() == 0 && there.pixels().empty());
+        moved = std::move(copy);
+        expect(moved.at(1, 2) == raster::Rgba8{1, 1, 1, 1} && memory[9] == raster::Rgba8{9, 8, 7, 255});
+        there = raster::Surface::over(memory, 4, 3);
+        there.resize(2, 2);
+        there.clear({5, 5, 5, 5});
+        expect(there.pixels().data() != memory.data() && memory[9] == raster::Rgba8{9, 8, 7, 255});
+        expect(raster::Surface::over(memory, 4, 4).width() == 0) << "nor over more than there is";
+    };
+    "red and blue are turned in these rows alone, and back"_test = [] {
+        raster::Surface s(3, 3);
+        for (auto& p : s.pixels()) p = {1, 2, 3, 4};
+        raster::turn_red_and_blue(s, 1, 2);
+        expect(s.at(0, 0) == raster::Rgba8{1, 2, 3, 4} && s.at(2, 1) == raster::Rgba8{3, 2, 1, 4} && s.at(0, 2) == raster::Rgba8{1, 2, 3, 4});
+        raster::turn_red_and_blue(s, -5, 50);
+        expect(s.at(0, 0) == raster::Rgba8{3, 2, 1, 4} && s.at(2, 1) == raster::Rgba8{1, 2, 3, 4});
+    };
+}};
+
 static UTest cases{"raster.packed", [] {
     "the same picture back: flat, noise, runs of every length across the ends of rows, one pixel"_test = [] {
         raster::Surface flat(640, 400);

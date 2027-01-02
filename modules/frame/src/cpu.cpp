@@ -30,11 +30,12 @@ const FrameReport& CpuFrame::render(std::span<const FrameLayer> layers, raster::
                     const std::uint8_t* from = picture->rgba.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(picture->width) * 4;
                     for (int x = 0; x < picture->width; ++x, from += 4) {
                         const std::uint32_t alpha = from[3];
-                        const raster::Rgba8 below = under ? raster::Rgba8{} : row[x];
+                        const raster::Rgba8 below = under ? raster::Rgba8{} : options.blue_first ? raster::turned(row[x]) : row[x];
                         const auto over = [&](std::uint32_t source, std::uint32_t destination) {
                             return static_cast<std::uint8_t>((source * alpha + 127) / 255 + (destination * (255 - alpha) + 127) / 255);
                         };
                         row[x] = {over(from[0], below.r), over(from[1], below.g), over(from[2], below.b), static_cast<std::uint8_t>(alpha + (below.a * (255 - alpha) + 127) / 255)};
+                        if (options.blue_first) row[x] = raster::turned(row[x]);
                     }
                     ++said.report.rows;
                 }
@@ -58,6 +59,7 @@ const FrameReport& CpuFrame::render(std::span<const FrameLayer> layers, raster::
         how.transform = layer.transform;
         how.effect_scale = layer.effect_scale;
         how.external = options.external;
+        how.blue_first = options.blue_first;
         said.report = renderers_[index].render(*layer.list, target, layer.resources, how);
     }
     return report_;

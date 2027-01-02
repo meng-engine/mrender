@@ -121,6 +121,37 @@ static UTest cases{"render.effects", [] {
         expect(eq(all.hex(), std::string("436d0ff2fcc245fb")));
     };
 
+    "rows left with blue first are the others with red and blue turned, at once or in bands, over an effect and under glass"_test = [] {
+        const auto turned = [](raster::Surface s) { return raster::turn_red_and_blue(s, 0, s.height()), s; };
+        const auto same = [](const raster::Surface& a, const raster::Surface& b) { return std::ranges::equal(a.pixels(), b.pixels()); };
+        using P = std::vector<std::pair<std::string_view, float>>;
+        Threads pool;
+        render::DisplayList dl, before;
+        scene(dl, std::pair{std::string_view("chromatic"), P{}});
+        expect(same(draw(dl, {.blue_first = true}), turned(draw(dl)))) << "whole";
+        expect(same(draw(dl, {.parallel = &pool, .rows_per_task = 16, .blue_first = true}), turned(draw(dl)))) << "in bands";
+        // Some rows over the frame before, which has blue first already; and glass, whose reach grows them to all of its own.
+        scene(before, std::nullopt);
+        const auto over = [&](const render::DisplayList& list, std::array<render::RowSpan, 2> rows, bool blue) {
+            raster::Surface s = blue ? turned(draw(before)) : draw(before);
+            render::CpuRenderer renderer;
+            (void)renderer.render(list, s, {}, {.background = geom::Color::white(), .rows = rows, .blue_first = blue});
+            return s;
+        };
+        const auto middle = static_cast<std::int32_t>(layer.y + layer.height / 2);
+        const std::array<render::RowSpan, 2> rows{{{2, 9}, {middle, middle + 5}}};
+        expect(same(over(dl, rows, true), turned(over(dl, rows, false)))) << "some rows";
+        render::DisplayList glass;
+        glass.fill_rect({0, 0, W, H}, geom::Color::hex(0xf0a020));
+        const auto ref = render::effects().find("liquid_glass");
+        expect(fatal(ref.has_value()));
+        const std::array<render::EffectShape, 1> shape{{{layer, geom::CornerRadii::all(20)}}};
+        glass.push_layer(1, render::BlendMode::normal, *ref, render::effects().params(*ref, {}), layer, shape);
+        content(glass);
+        glass.pop_layer();
+        expect(same(over(glass, rows, true), turned(over(glass, rows, false)))) << "rows that glass reaches";
+    };
+
     "liquid glass: the backdrop bent, frosted, tinted and lit under the glass; pinned"_test = [] {
         // A striped backdrop; glass over its middle, a mark on the glass.
         auto build = [](render::DisplayList& dl, std::vector<std::pair<std::string_view, float>> values, std::vector<render::EffectShape> shapes,
